@@ -43,6 +43,7 @@ func main() {
 	defer cancel()
 
 	err = bot.Start(rootCtx)
+
 	if err != nil {
 		log.Fatal(err.Error())
 	}
