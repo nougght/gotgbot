@@ -3,7 +3,7 @@ services:
     build:
       # repo root so /pkg is available for the go.mod replace
       context: ..
-      dockerfile: docker/Dockerfile
+      dockerfile: /Dockerfile
       target: run
 
     image: gotgbot
@@ -17,13 +17,11 @@ services:
 
     environment:
       POSTGRES_HOST: "postgres"
-      POSTGRES_PORT: "5444"
+      POSTGRES_PORT: "5432"
 
     depends_on:
       - postgres
     stop_grace_period: 10s
-
-
 
   postgres:
     image: postgres:18
@@ -33,9 +31,15 @@ services:
     volumes:
       - tgbot-data:/home/postgres/pgdata
     ports:
-      - "5444:5432"
+      - "5445:5432"
     env_file:
       - ../.env
+
+networks:
+  proxy:
+    external: true
+
+
 
 volumes:
   tgbot-data:
