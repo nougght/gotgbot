@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+dotenv: [ '.env.local', '.env' ]
+
+includes:
+
+
+vars:
+  DOMAIN: '{{.DOMAIN | default "kagi.nought.ru"}}'
+  DOCKER_COMPOSE: docker compose --env-file ./.env -p gotgbot -f ./deploy/docker-compose.yaml
+  NGINX_COMPOSE: docker compose --env-file ./.env -p nginx -f ./deploy/nginx.docker-compose.yaml
+  NGINX_CONF: ./deploy/nginx/kagi.nginx.conf
+
+tasks:
+  lint:
+    desc: lint backend
+    cmds:
+      - docker run -t --rm -v .:/app -w /app/backend golangci/golangci-lint:v2.12.2
+        golangci-lint run --no-config -E govet,staticcheck
+
+  build-agent:
+    desc: build agent binaries for linux and windows, saves in bin/
+    cmds:
+      - cd agent && GOOS=linux GOARCH=amd64 go build -o ../bin/agent ./cmd
+      - cd agent && GOOS=windows GOARCH=amd64 go build -o ../bin/agent.exe ./cmd
+
+  build-server-bin:
+    desc: build server binary for current OS, saves in bin/
+    cmds:
+      - go build -o bin/server{{exeExt}} ./backend/services/core/cmd/
+
+
+  postgres-up:
+    desc: start postgres db container
+    cmds:
+      - '{{.DOCKER_COMPOSE}} up -d --build postgres'
+
+  server-up:
+    desc: build and start server containers
+    cmds:
+      - docker network inspect proxy >/dev/null 2>&1 || docker network create proxy
+      - '{{.DOCKER_COMPOSE}} up -d --build --remove-orphans'
+
+  server-dbg:
+    desc: build and start server containers in debug mode
+    cmds:
+      - '{{.BACKEND_COMPOSE}} -f ./docker/docker-compose.debug.yaml up -d --build'
+
+  server-down:
+    desc: stop and remove server containers
+    cmds:
+      - '{{.DOCKER_COMPOSE}} down'
+
+  nginx-up:
+    desc: build and start nginx container
+    cmds:
+      - docker network inspect proxy >/dev/null 2>&1 || docker network create proxy
+      - '{{.NGINX_COMPOSE}}{{if .PROD}} -f ./deploy/nginx-docker-compose.prod.yaml{{end}} up -d --build nginx'
+
+  certbot:
+    desc: request letsencrypt cert for DOMAIN via certbot, EMAIL= required
+    requires:
+      vars: [EMAIL]
+    cmds:
+      - '{{.NGINX_COMPOSE}} run --rm certbot certonly --webroot -w /var/www/certbot
+        -d {{.DOMAIN}} --email {{.EMAIL}} --agree-tos --no-eff-email -n'
