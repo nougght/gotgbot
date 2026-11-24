@@ -66,3 +66,29 @@ tasks:
     cmds:
       - '{{.NGINX_COMPOSE}} run --rm certbot certonly --webroot -w /var/www/certbot
         -d {{.DOMAIN}} --email {{.EMAIL}} --agree-tos --no-eff-email -n'
+
+  prepare-nginx-example:
+    desc: prepare example nginx conf
+    cmds:
+      - cat ./deploy/nginx/example.nginx.conf > {{.NGINX_CONF}}
+
+  prepare-nginx-tls:
+    desc: prepare main nginx conf with tls
+    cmds:
+      - cat ./deploy/nginx/tls.nginx.conf > {{.NGINX_CONF}}
+
+  cert:
+    desc: get cert
+    cmds:
+      - task: prepare-nginx-example
+      - task: nginx-up
+        ignore_error: true
+      - docker exec nginx nginx -s reload
+      - task: certbot
+
+  up:
+    cmds:
+      - task: prepare-nginx-tsl
+      - task: nginx-up
+        ignore_error: true
+      - task: server-up
