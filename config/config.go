@@ -1,7 +1,9 @@
 package config
 
 import (
+	"fmt"
 	database "gotgbot/repository/db"
+	"gotgbot/util"
 	"log"
 
 	env "github.com/caarlos0/env/v11"
@@ -9,11 +11,15 @@ import (
 )
 
 type Config struct {
-	AppID    int    `env:"APP_ID,required"`
-	AppHash  string `env:"APP_HASH,required"`
-	Phone    string `env:"PHONE,required"`
-	BotToken string `env:"BOT_TOKEN,required"`
-	Postgres database.PostgresConfig
+	AppID              int    `env:"APP_ID,required"`
+	AppHash            string `env:"APP_HASH,required"`
+	Phone              string `env:"PHONE,required"`
+	BotToken           string `env:"BOT_TOKEN,required"`
+	GoogleClientID     string `env:"GOOGLE_CLIENT_ID,required"`
+	GoogleClientSecret string `env:"GOOGLE_CLIENT_SECRET,required"`
+	GoogleRedirectURL  string `env:"GOOGLE_REDIRECT_URL,required"`
+	MasterKey          string `env:"MASTER_KEY_64,required"`
+	Postgres           database.PostgresConfig
 }
 
 func ReadConfig() (*Config, error) {
@@ -26,5 +32,11 @@ func ReadConfig() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	raw, err := util.DecodeBytesStr(cfg.MasterKey)
+	if err != nil {
+		panic(fmt.Errorf("failed to decode master key: %w", err))
+	}
+	cfg.MasterKey = string(raw)
 	return &cfg, nil
 }

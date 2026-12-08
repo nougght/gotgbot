@@ -15,4 +15,4 @@ CREATE TABLE messages
     PRIMARY KEY(phone, peer_type, peer_id, msg_id)
 );
 -- +goose Down
-DROP TABLE messages;
+DROP TABLE IF EXISTS messages;

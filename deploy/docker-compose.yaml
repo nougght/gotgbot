@@ -3,14 +3,16 @@ services:
     build:
       # repo root so /pkg is available for the go.mod replace
       context: ..
-      dockerfile: /Dockerfile
-      target: run
+      dockerfile: ./deploy/Dockerfile
+      target: run-debug
 
     image: gotgbot
     networks:
       default:
       proxy:
-
+    ports:
+      - "127.0.0.1:40011:40011"
+      - "8901:8901"
 
     env_file:
       - ../.env

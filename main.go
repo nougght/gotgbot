@@ -5,10 +5,14 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	handler2 "gotgbot/handler"
+	"gotgbot/integration/gm"
+	"gotgbot/model"
 	"gotgbot/repository"
 	database "gotgbot/repository/db"
 	"gotgbot/usrbot"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -16,6 +20,8 @@ import (
 
 	"gotgbot/bot"
 	"gotgbot/config"
+
+	"github.com/gin-gonic/gin"
 )
 
 //go:embed repository/migrations/*.sql
@@ -42,11 +48,36 @@ func main() {
 	rootCtx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
+	gmService := gm.NewGmService(config, bot)
+
+	bot.SetGmAuthHandler(gmService.GetAuthURL)
+
 	err = bot.Start(rootCtx)
 
 	if err != nil {
 		log.Fatal(err.Error())
 	}
+
+	handler := handler2.NewOauthHandler(func(ctx context.Context, data model.OAuthCallback) error {
+		if data.Error != "" {
+			return errors.New(data.Error)
+		}
+		_, err := gmService.ExchangeCode(ctx, data.Code, data.State)
+		return err
+	})
+	r := gin.New()
+	handler.RegisterRoutes(r.Group(""))
+
+	server := http.Server{
+		Addr:    fmt.Sprintf(":%d", 8901),
+		Handler: r.Handler(),
+	}
+
+	go func() {
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("listen: %s\n", err)
+		}
+	}()
 
 	time.Sleep(time.Second)
 	//bot.SendMessage(context.Background(), "привет \ndlfkjdk", 347)
@@ -55,6 +86,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("usrbot init failed: %s", err.Error())
 	}
+
 	bot.SetProvider(usr)
 
 	err = usr.Start(rootCtx)

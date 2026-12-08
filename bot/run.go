@@ -21,12 +21,13 @@ import (
 
 type (
 	TgBot struct {
-		config   *config.Config
-		bot      *telego.Bot
-		repo     *repository.Repository
-		wg       *sync.WaitGroup
-		handler  *th.BotHandler
-		provider Provider
+		config        *config.Config
+		bot           *telego.Bot
+		repo          *repository.Repository
+		wg            *sync.WaitGroup
+		handler       *th.BotHandler
+		provider      Provider
+		gmAuthHandler func(ctx context.Context, userID int64) (string, error)
 	}
 	Provider interface {
 		ListUserMsgs(ctx context.Context, userID, limit, offset int64) ([]*model.Message, error)
@@ -53,6 +54,9 @@ func NewTgBot(cfg *config.Config, repo *repository.Repository) (*TgBot, error) {
 }
 func (b *TgBot) SetProvider(provider Provider) {
 	b.provider = provider
+}
+func (b *TgBot) SetGmAuthHandler(handler func(ctx context.Context, userID int64) (string, error)) {
+	b.gmAuthHandler = handler
 }
 
 func (b *TgBot) Start(ctx context.Context) error {
@@ -90,14 +94,8 @@ func (b *TgBot) initHandlers(updates <-chan telego.Update) (bh *th.BotHandler) {
 		fmt.Errorf("failed to init new bot handler: %w", err)
 	}
 
-	bh.Handle(func(ctx *th.Context, update telego.Update) error {
-		log.Printf("handle /chats")
-		_, err = b.bot.SendMessage(ctx, b.makeChatsMessage(ctx, update.Message.Chat.ID))
-		if err != nil {
-			log.Printf("failed to send message: %s", err.Error())
-		}
-		return nil
-	}, th.CommandEqual("chats"))
+	bh.Handle(b.handleChatsCommand, th.CommandEqual("chats"))
+	bh.Handle(b.handleIntegrationsCommand, th.CommandEqual("integrations"))
 
 	// порядок важен: побеждает первый подошедший хендлер
 	bh.HandleMessage(b.handleUsersShared, func(_ context.Context, u telego.Update) bool {
@@ -120,7 +118,40 @@ func (b *TgBot) initHandlers(updates <-chan telego.Update) (bh *th.BotHandler) {
 		return ctx.Bot().AnswerCallbackQuery(ctx, tu.CallbackQuery(q.ID))
 	}, th.CallbackDataPrefix("page"))
 
+	bh.HandleCallbackQuery(func(ctx *th.Context, q telego.CallbackQuery) error {
+		b.handleGmAuth(ctx, q.From.ID)
+		return ctx.Bot().AnswerCallbackQuery(ctx, tu.CallbackQuery(q.ID).WithText("Недоступно"))
+	}, th.CallbackDataPrefix("gm"))
 	return bh
+}
+
+func (b *TgBot) handleChatsCommand(ctx *th.Context, update telego.Update) error {
+	log.Printf("handle /chats")
+	_, err := b.bot.SendMessage(ctx, b.makeChatsMessage(ctx, update.Message.Chat.ID))
+	if err != nil {
+		log.Printf("failed to send message: %s", err.Error())
+	}
+	return nil
+}
+
+func (b *TgBot) handleIntegrationsCommand(ctx *th.Context, update telego.Update) error {
+	log.Printf("handle /integrations")
+	_, err := b.bot.SendMessage(ctx, b.makeIntegrationsMessage(ctx, update.Message.Chat.ID))
+	if err != nil {
+		log.Printf("failed to send message: %s", err.Error())
+	}
+	return nil
+}
+
+func (b *TgBot) NewMessage(ctx context.Context, userID int64, text string) error {
+	_, err := b.bot.SendMessage(ctx, tu.Message(
+		tu.ID(userID),
+		text,
+	))
+	if err != nil {
+		log.Printf("failed to send message: %s", err.Error())
+	}
+	return nil
 }
 
 func (b *TgBot) StartAndWait(ctx context.Context) error {
@@ -264,6 +295,45 @@ func (b *TgBot) makeChatsMessage(ctx context.Context, id int64) *telego.SendMess
 	).WithReplyMarkup(keyboard)
 
 	return message
+}
+
+func (b *TgBot) makeIntegrationsMessage(ctx context.Context, id int64) *telego.SendMessageParams {
+	btn := tu.InlineKeyboardButton("Gmail").
+		WithCallbackData("gm")
+
+	keyboard := tu.InlineKeyboard(
+		tu.InlineKeyboardRow(
+			btn,
+		),
+	)
+
+	message := tu.Message(
+		tu.ID(id),
+		"Выберите интеграцию",
+	).WithReplyMarkup(keyboard)
+
+	return message
+}
+
+func (b *TgBot) handleGmAuth(ctx context.Context, userID int64) error {
+	authURL, err := b.gmAuthHandler(ctx, userID)
+	if err != nil {
+		log.Printf("failed to get Gmail auth URL: %s", err.Error())
+		return nil
+	}
+
+	message := tu.Message(
+		tu.ID(userID),
+		"Для авторизации в Gmail, пожалуйста, перейдите по ссылке: "+authURL,
+	)
+
+	_, err = b.bot.SendMessage(ctx, message)
+	if err != nil {
+		log.Printf("failed to send gm auth message: %s", err.Error())
+		return err
+	}
+
+	return nil
 }
 
 func (b *TgBot) SendMessage(ctx context.Context, content string, chatid int64) error {
