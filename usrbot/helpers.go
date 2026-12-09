@@ -35,6 +35,14 @@ func (b *UsrBot) FindUserByID(ctx context.Context, id int64) (*tg.User, error) {
 	return peer.User, nil
 }
 
+func (b *UsrBot) GetSelf(ctx context.Context) (*tg.User, error) {
+	user, err := b.client.Self(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get self user: %w", err)
+	}
+	return user, nil
+}
+
 func (d *dialogsList) AllTypes() []tg.InputPeerClass {
 	res := make([]tg.InputPeerClass, 0, len(d.users)+len(d.chats)+len(d.channels))
 	for _, user := range d.users {

@@ -6,13 +6,15 @@ import (
 )
 
 type Repository struct {
-	SessionRepo  *SessionStorage
-	MessagesRepo *MessagesRepo
+	ConnectionRepo *ConnectionRepo
+	MessagesRepo   *MessagesRepo
+	KeysRepo       *KeysRepo
 }
 
 func NewRepository(db database.DB, cfg *config.Config) *Repository {
 	return &Repository{
-		SessionRepo:  NewSessionStorage(db, cfg),
-		MessagesRepo: NewMessagesRepo(db),
+		ConnectionRepo: NewConnectionRepo(db, cfg),
+		MessagesRepo:   NewMessagesRepo(db),
+		KeysRepo:       NewKeysRepo(db, cfg),
 	}
 }

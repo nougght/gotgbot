@@ -44,6 +44,8 @@ func RunMigrations(migrationFS fs.FS, pool *pgxpool.Pool) error {
 		panic(err)
 	}
 
+	goose.SetTableName("goose_migrations")
+
 	db := stdlib.OpenDBFromPool(pool)
 	defer func() {
 		_ = db.Close()

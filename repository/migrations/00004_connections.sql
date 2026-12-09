@@ -7,7 +7,7 @@ CREATE TABLE connections (
     external_account_id TEXT NOT NULL,
 
     display_name TEXT NOT NULL,
-    metadata JSONB NOT NULL DEFAULT '{}',
+    metadata JSONB DEFAULT '{}',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -26,6 +26,19 @@ CREATE TABLE connection_credentials (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- for user search
+CREATE UNIQUE INDEX idx_connections_user_id
+    ON connections(user_id, provider, external_account_id);
+
+-- for search without user_id
+CREATE INDEX idx_connections_provider_account
+    ON connections(provider, external_account_id);
+
+-- for encryptions
+CREATE INDEX idx_connection_credentials_key_id
+    ON connection_credentials(key_id);
+
 -- +goose Down
 
 DROP TABLE IF EXISTS connection_credentials;

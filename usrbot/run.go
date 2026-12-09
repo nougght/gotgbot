@@ -5,12 +5,15 @@ import (
 	"flag"
 	"fmt"
 	"gotgbot/bot"
+	"gotgbot/model"
 	"gotgbot/repository"
+	"gotgbot/service"
 	"log"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"gotgbot/config"
 
@@ -74,11 +77,12 @@ type (
 		temp *tempData
 	}
 	tempData struct {
-		UserID int64 `env:"TG_USER_ID"`
+		AccountID int64     `env:"TG_USER_ID"`
+		UserID    uuid.UUID `env:"-"`
 	}
 )
 
-func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *repository.Repository) (*UsrBot, error) {
+func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *repository.Repository, svc *service.Services) (*UsrBot, error) {
 	var arg struct {
 		FillPeerStorage bool
 		QR              bool
@@ -93,6 +97,7 @@ func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *re
 	if err != nil {
 		return nil, fmt.Errorf("failed parse temp data: %w", err)
 	}
+	temp.UserID = uuid.MustParse("c2b8114e-7f19-4844-9677-577bd3f802d2")
 
 	// TG_PHONE is phone number in international format.
 	// Like +4123456789.
@@ -140,7 +145,18 @@ func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *re
 	//	Path: filepath.Join(sessionDir, "session.json"),
 	//}
 
-	sessionStorage := repo.SessionRepo
+	connID := uuid.Nil()
+	conns, err := svc.ConnService.GetUserConnsByProvider(ctx, temp.UserID, model.ConnectionProviderTelegram)
+	if err != nil {
+		log.Printf("failed get user conns: %v", err)
+	}
+	if len(conns) == 0 {
+		log.Printf("no conns found")
+	} else {
+		connID = conns[0].ID
+		log.Printf("conns: %d", len(conns))
+	}
+	sessionStorage := NewSessionStorage(temp.UserID, connID, svc.ConnService)
 
 	// Peer storage, for resolve caching and short updates handling.
 	pdb, err := pebbledb.Open(filepath.Join(sessionDir, "peers.pebble.db"), &pebbledb.Options{})
@@ -202,6 +218,8 @@ func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *re
 	}
 	client := telegram.NewClient(cfg.AppID, cfg.AppHash, options)
 	api := client.API()
+
+	sessionStorage.SetUserProvider(client)
 
 	// Setting up resolver cache that will use peer storage.
 	resolver := storage.NewResolverCache(peer.Plain(api), peerDB)
