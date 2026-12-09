@@ -14,6 +14,8 @@ import (
 
 	"gotgbot/config"
 
+	env "github.com/caarlos0/env/v11"
+
 	pebbledb "github.com/cockroachdb/pebble"
 	"github.com/go-faster/errors"
 	boltstor "github.com/gotd/contrib/bbolt"
@@ -51,23 +53,30 @@ func sessionFolder(phone string) string {
 	return "phone-" + string(out)
 }
 
-type UsrBot struct {
-	config         *config.Config
-	sessionStorage session.Storage
-	client         *telegram.Client
-	api            *tg.Client
-	peerDB         *pebble.PeerStorage
+type (
+	UsrBot struct {
+		config         *config.Config
+		sessionStorage session.Storage
+		client         *telegram.Client
+		api            *tg.Client
+		peerDB         *pebble.PeerStorage
 
-	dispatcher      tg.UpdateDispatcher
-	waiter          *floodwait.Waiter
-	loggedIn        qrlogin.LoggedIn
-	updatesRecovery *updates.Manager
+		dispatcher      tg.UpdateDispatcher
+		waiter          *floodwait.Waiter
+		loggedIn        qrlogin.LoggedIn
+		updatesRecovery *updates.Manager
 
-	tgbot         *bot.TgBot
-	savingNewMsgs *atomic.Bool
+		tgbot         *bot.TgBot
+		savingNewMsgs *atomic.Bool
 
-	repo *repository.Repository
-}
+		repo *repository.Repository
+
+		temp *tempData
+	}
+	tempData struct {
+		UserID int64 `env:"TG_USER_ID"`
+	}
+)
 
 func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *repository.Repository) (*UsrBot, error) {
 	var arg struct {
@@ -79,6 +88,11 @@ func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *re
 	flag.BoolVar(&arg.QR, "qr", false, "login via QR code instead of phone number")
 	flag.BoolVar(&arg.Test, "test", false, "use Telegram test servers instead of production")
 	flag.Parse()
+
+	temp, err := env.ParseAs[tempData]()
+	if err != nil {
+		return nil, fmt.Errorf("failed parse temp data: %w", err)
+	}
 
 	// TG_PHONE is phone number in international format.
 	// Like +4123456789.
@@ -210,6 +224,7 @@ func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *re
 		updatesRecovery: updatesRecovery,
 		savingNewMsgs:   &atomic.Bool{},
 		tgbot:           bot,
+		temp:            &temp,
 	}
 	usr.savingNewMsgs.Store(false)
 	// Registering handler for new private messages.
