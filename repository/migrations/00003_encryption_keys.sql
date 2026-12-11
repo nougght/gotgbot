@@ -1,7 +1,7 @@
 -- +goose Up
 CREATE TABLE encryption_keys(
     id UUID NOT NULL DEFAULT gen_random_uuid(),
-    purpose UUID NOT NULL,
+    purpose VARCHAR(100) NOT NULL,
     external_ref TEXT,
 
     -- this key usage algorithm

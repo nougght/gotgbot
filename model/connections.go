@@ -25,6 +25,9 @@ type (
 		KeyID            uuid.UUID   `db:"key_id"`
 		AuthType         OAuthType   `db:"auth_type"`
 		EncryptedPayload []byte      `db:"encrypted_payload"`
+		Version          int64       `db:"version"`
+		CreatedAt        time.Time   `db:"created_at"`
+		UpdatedAt        time.Time   `db:"updated_at"`
 		Payload          interface{} `db:"-"`
 	}
 

@@ -10,6 +10,7 @@ import (
 	"gotgbot/model"
 	"gotgbot/repository"
 	database "gotgbot/repository/db"
+	"gotgbot/service"
 	"gotgbot/usrbot"
 	"log"
 	"net/http"
@@ -28,19 +29,20 @@ import (
 var embedMigrations embed.FS
 
 func main() {
-	config, err := config.ReadConfig()
+	cfg, err := config.ReadConfig()
 	if err != nil {
 		log.Fatalf("failed to read config: %s", err.Error())
 	}
 
-	db, err := database.ConnectAndMigrate(context.Background(), &config.Postgres, embedMigrations)
+	db, err := database.ConnectAndMigrate(context.Background(), &cfg.Postgres, embedMigrations)
 	if err != nil {
 		log.Fatalf("db connect failed: %s", err.Error())
 	}
 
-	repo := repository.NewRepository(db, config)
+	repo := repository.NewRepository(db, cfg)
+	services := service.New(cfg, repo)
 
-	bot, err := bot.NewTgBot(config, repo)
+	bot, err := bot.NewTgBot(cfg, repo)
 	if err != nil {
 		log.Fatal(err.Error())
 	}
@@ -48,7 +50,11 @@ func main() {
 	rootCtx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	gmService := gm.NewGmService(config, bot)
+	err = services.EncService.Start(rootCtx)
+	if err != nil {
+		log.Fatalf("failed to start encryption service: %s", err.Error())
+	}
+	gmService := gm.NewGmService(cfg, bot)
 
 	bot.SetGmAuthHandler(gmService.GetAuthURL)
 
@@ -82,7 +88,7 @@ func main() {
 	time.Sleep(time.Second)
 	//bot.SendMessage(context.Background(), "привет \ndlfkjdk", 347)
 
-	usr, err := usrbot.NewUsrBot(rootCtx, config, bot, repo)
+	usr, err := usrbot.NewUsrBot(rootCtx, cfg, bot, repo, services)
 	if err != nil {
 		log.Fatalf("usrbot init failed: %s", err.Error())
 	}

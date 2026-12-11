@@ -8,20 +8,20 @@ import (
 
 type (
 	EncryptionKey struct {
-		ID        uuid.UUID    `db:"id" json:"id,omitempty"`
-		Purpose   KeyPurpose   `json:"purpose,omitempty"`
-		Algorithm KeyAlgorithm `json:"algorithm,omitempty"`
-		Status    KeyStatus    `json:"status,omitempty"`
+		ID        uuid.UUID    `db:"id"`
+		Purpose   KeyPurpose   `db:"purpose"`
+		Algorithm KeyAlgorithm `db:"algorithm"`
+		Status    KeyStatus    `db:"status"`
 
 		// not nil only if key stored external, must not have envelopes
-		ExternalRef *string `json:"external_ref,omitempty"`
+		ExternalRef *string `db:"external_ref"`
 
-		Version         int            `json:"version,omitempty"`
-		EncryptionCount uint64         `json:"encryption_count,omitempty"`
-		EncryptionLimit uint64         `json:"encryption_limit,omitempty"`
-		Envelopes       []*KeyEnvelope `json:"envelopes,omitempty"`
+		Version         int            `db:"version"`
+		EncryptionCount uint64         `db:"encryption_count"`
+		EncryptionLimit uint64         `db:"encryption_limit"`
+		Envelopes       []*KeyEnvelope `db:"-"`
 
-		CreatedAt time.Time `json:"created_at"`
+		CreatedAt time.Time `db:"created_at"`
 	}
 
 	KeyEnvelope struct {
@@ -32,11 +32,11 @@ type (
 		Type          EnvelopeType `db:"type"`
 		FormatVersion int          `db:"format_version"`
 
-		EncryptedPayload []byte
+		EncryptedPayload []byte `db:"encrypted_payload"`
 		// nil if we have wrappingKeyID
-		Parameters *json.RawMessage
+		Parameters *json.RawMessage `db:"parameters"`
 
-		CreatedAt time.Time `db:"created_at"`
+		//CreatedAt time.Time `db:"created_at"`
 	}
 
 	KeyFilter struct {
