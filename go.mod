@@ -3,6 +3,8 @@ module gotgbot
 go 1.27.3
 
 require (
+	github.com/ammario/keymutex v1.2.2
+	github.com/bytedance/gopkg v0.1.3
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/cockroachdb/pebble v1.1.5
 	github.com/gin-gonic/gin v1.8.1
@@ -12,6 +14,7 @@ require (
 	github.com/gotd/td v0.166.0
 	github.com/gotd/td/examples v0.0.0-20261112203228-f962e7b56f10
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jellydator/ttlcache/v3 v3.4.1
 	github.com/joho/godotenv v1.5.1
 	github.com/mymmrac/telego v1.13.0
 	github.com/pressly/goose/v3 v3.30.1
@@ -31,7 +34,6 @@ require (
 	github.com/DataDog/zstd v1.4.5 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
-	github.com/bytedance/gopkg v0.1.3 // indirect
 	github.com/bytedance/sonic v1.15.5 // indirect
 	github.com/bytedance/sonic/loader v0.5.3 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect

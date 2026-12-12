@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"gotgbot/config"
 	"gotgbot/model"
@@ -62,7 +64,7 @@ func (r *KeysRepo) Create(ctx context.Context, key *model.EncryptionKey) (*model
 	return key, nil
 }
 
-func (r *KeysRepo) GetByID(ctx context.Context, id uuid.UUID) (*model.EncryptionKey, error) {
+func (r *KeysRepo) GetByID(ctx context.Context, id uuid.UUID, withEnvelopes bool) (*model.EncryptionKey, error) {
 	db := r.db
 	query := `
 		SELECT * FROM encryption_keys WHERE id = $1;`
@@ -78,9 +80,45 @@ func (r *KeysRepo) GetByID(ctx context.Context, id uuid.UUID) (*model.Encryption
 		return nil, err
 	}
 
+	if !withEnvelopes {
+		return key, nil
+	}
+
+	key.Envelopes, err = r.getEnvelopes(ctx, id, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return key, nil
+}
+
+// LoadEnvelopesByTypes loads envelopes with any of types provided,
+// if types is nil, loads all types
+func (r *KeysRepo) LoadEnvelopesByTypes(ctx context.Context, key *model.EncryptionKey, types []model.EnvelopeType) (*model.EncryptionKey, error) {
+	if types == nil {
+		types = model.AllEnvelopeTypes()
+	}
+
+	envelopes, err := r.getEnvelopes(ctx, key.ID, types)
+	if errors.Is(err, sql.ErrNoRows) {
+		return key, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	key.Envelopes = envelopes
+	return key, nil
+}
+
+func (r *KeysRepo) getEnvelopes(ctx context.Context, keyId uuid.UUID, types []model.EnvelopeType) ([]*model.KeyEnvelope, error) {
+	db := r.db
+
 	queryEnvolopes := `
-		SELECT * FROM key_envelopes WHERE key_id = $1;`
-	rows, err = db.Query(ctx, queryEnvolopes, id)
+		SELECT * FROM key_envelopes 
+		WHERE key_id = $1
+			AND type = ANY($2);`
+	rows, err := db.Query(ctx, queryEnvolopes, keyId, types)
 	if err != nil {
 		return nil, fmt.Errorf("query envelopes failed: %w", err)
 	}
@@ -91,9 +129,7 @@ func (r *KeysRepo) GetByID(ctx context.Context, id uuid.UUID) (*model.Encryption
 		return nil, fmt.Errorf("collect envelopes failed: %w", err)
 	}
 
-	key.Envelopes = envelopes
-
-	return key, nil
+	return envelopes, nil
 }
 
 func (r *KeysRepo) GetExternal(ctx context.Context, externalRef string) (*model.EncryptionKey, error) {

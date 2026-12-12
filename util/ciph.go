@@ -4,28 +4,29 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"encoding/base64"
 )
 
 type (
-	Key interface {
-		Parent() Key
+	KeySimple interface {
+		Parent() KeySimple
 		Value() []byte
 		AAD() []byte
 	}
-	KeySimple struct {
-		parent Key
+	KeySimpleImpl struct {
+		parent KeySimple
 		value  []byte
 		aad    []byte
 	}
 )
 
-func (k KeySimple) Parent() Key {
+func (k KeySimpleImpl) Parent() KeySimple {
 	return k.parent
 }
-func (k KeySimple) Value() []byte {
+func (k KeySimpleImpl) Value() []byte {
 	return k.value
 }
-func (k KeySimple) AAD() []byte {
+func (k KeySimpleImpl) AAD() []byte {
 	return k.aad
 }
 
@@ -37,6 +38,13 @@ func GenBytes(size int) []byte {
 	key := make([]byte, size)
 	_, _ = rand.Read(key)
 	return key
+}
+
+func EncodeBytesStr(data []byte) string {
+	return base64.StdEncoding.EncodeToString(data)
+}
+func DecodeBytesStr(data string) ([]byte, error) {
+	return base64.StdEncoding.DecodeString(data)
 }
 
 func EncryptWithRandNonce(key, data, aad []byte) ([]byte, error) {
@@ -68,7 +76,7 @@ func DecryptWithRandNonce(key, data, aad []byte) ([]byte, error) {
 }
 
 // DecryptChain decrypts keys chain and returns decrypted key value
-func DecryptKeyChain(key Key) ([]byte, error) {
+func DecryptKeyChain(key KeySimple) ([]byte, error) {
 	if key.Parent() == nil {
 		return key.Value(), nil
 	}
@@ -86,7 +94,7 @@ func DecryptKeyChain(key Key) ([]byte, error) {
 	return decrypted, nil
 }
 
-func EncryptDataWithNewKey(prev Key, keyAad []byte, data []byte, aad []byte) ([]byte, Key, error) {
+func EncryptDataWithNewKey(prev KeySimple, keyAad []byte, data []byte, aad []byte) ([]byte, KeySimple, error) {
 	parentKey, err := DecryptKeyChain(prev)
 	if err != nil {
 		return nil, nil, err
@@ -103,7 +111,7 @@ func EncryptDataWithNewKey(prev Key, keyAad []byte, data []byte, aad []byte) ([]
 		return nil, nil, err
 	}
 
-	return encryptedData, KeySimple{
+	return encryptedData, KeySimpleImpl{
 		parent: prev,
 		value:  encryptedKey,
 		aad:    keyAad,
@@ -111,7 +119,7 @@ func EncryptDataWithNewKey(prev Key, keyAad []byte, data []byte, aad []byte) ([]
 }
 
 // Decrypt decrypts data with chained keys
-func Decrypt(key Key, data, aad []byte) ([]byte, error) {
+func Decrypt(key KeySimple, data, aad []byte) ([]byte, error) {
 	decryptedKey, err := DecryptKeyChain(key)
 	if err != nil {
 		return nil, err
@@ -126,7 +134,7 @@ func Decrypt(key Key, data, aad []byte) ([]byte, error) {
 }
 
 // Encrypt encrypts data with chained keys
-func Encrypt(key Key, data, aad []byte) ([]byte, error) {
+func Encrypt(key KeySimple, data, aad []byte) ([]byte, error) {
 	decryptedKey, err := DecryptKeyChain(key)
 	if err != nil {
 		return nil, err

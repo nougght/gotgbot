@@ -24,6 +24,14 @@ type (
 		CreatedAt time.Time `db:"created_at"`
 	}
 
+	KeyEntry struct {
+		ID        uuid.UUID
+		Payload   []byte
+		Algorithm KeyAlgorithm
+		Purpose   KeyPurpose
+		Status    KeyStatus
+	}
+
 	KeyEnvelope struct {
 		ID             uuid.UUID  `db:"id"`
 		KeyID          uuid.UUID  `db:"key_id"`
@@ -84,4 +92,14 @@ const (
 
 	//EnvelopeDevice    EnvelopeType = "device"
 	//EnvelopeHPKE      EnvelopeType = "hpke"
+
+	DefaultKeyCacheTTL = 5 * time.Minute
 )
+
+func AllEnvelopeTypes() []EnvelopeType {
+	return []EnvelopeType{
+		EnvelopeSymmetric,
+		EnvelopePassword,
+		EnvelopeRecovery,
+	}
+}
