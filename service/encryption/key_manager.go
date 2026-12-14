@@ -3,6 +3,7 @@ package encryption
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"gotgbot/config"
@@ -155,6 +156,70 @@ func (m *KeyManager) WrapKey(ctx context.Context, parentKey *model.KeyEntry, pay
 	}
 
 	return encryptedKey, nil
+}
+
+func (m *KeyManager) NewKeyWithParent(ctx context.Context, parentKeyID uuid.UUID, purpose model.KeyPurpose) (*model.KeyEntry, error) {
+	parentKey, err := m.ResolveKeyEntry(ctx, parentKeyID)
+	if err != nil {
+		return nil, fmt.Errorf("failed resolve parent key: %w", err)
+	}
+
+	newKeyPayload := util.Gen32()
+	key := &model.EncryptionKey{
+		ID:      uuid.New(),
+		Purpose: purpose,
+	}
+	aad, err := buildKeyAAD(&model.EncryptionKey{ID: uuid.New(), Purpose: model.KeyPurposeKeyEncryption}, parentKeyID)
+	if err != nil {
+		return nil, fmt.Errorf("failed build AAD: %w", err)
+	}
+
+	key, err = m.repo.Create(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("failed create key: %w", err)
+	}
+
+	encryptedPayload, err := m.WrapKey(ctx, parentKey, newKeyPayload, aad)
+	if err != nil {
+		return nil, fmt.Errorf("failed wrap key: %w", err)
+	}
+
+	envelope, err := m.repo.AddEnvelope(ctx,
+		&model.KeyEnvelope{
+			KeyID:            key.ID,
+			ProtectorKeyID:   &parentKeyID,
+			Type:             model.EnvelopeSymmetric,
+			FormatVersion:    1,
+			EncryptedPayload: encryptedPayload,
+		},
+	)
+
+	key.Envelopes = append(key.Envelopes, envelope)
+
+	keyEntry := &model.KeyEntry{
+		ID:        key.ID,
+		Payload:   newKeyPayload,
+		Algorithm: key.Algorithm,
+		Purpose:   key.Purpose,
+		Status:    key.Status,
+	}
+
+	m.cache.Set(key.ID, keyEntry, ttlcache.DefaultTTL)
+
+	return keyEntry, nil
+}
+
+func (m *KeyManager) GetOrCreateIntermediateKey(ctx context.Context, parentKeyID uuid.UUID) (*model.KeyEntry, error) {
+	key, err := m.repo.GetActiveIntermediateKey(ctx, parentKeyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		keyEntry, err := m.NewKeyWithParent(ctx, parentKeyID, model.KeyPurposeKeyEncryption)
+		if err != nil {
+			return nil, fmt.Errorf("failed create intermediate key: %w", err)
+		}
+		return keyEntry, nil
+	}
+
+	return m.ResolveKeyEntry(ctx, key.ID)
 }
 
 // load key without envelopes

@@ -29,13 +29,13 @@ func (r *KeysRepo) Create(ctx context.Context, key *model.EncryptionKey) (*model
 	db := r.db
 	query := `
 		INSERT INTO encryption_keys(
-			 purpose, external_ref, algorithm, status, version                   
+			 id, purpose, external_ref, algorithm, status, version                   
 		)
-		VALUES($1, $2, $3, $4, $5)
-		RETURNING id, encryption_count, encryption_limit;`
+		VALUES($1, $2, $3, $4, $5, $6)
+		RETURNING encryption_count, encryption_limit;`
 
-	err := db.QueryRow(ctx, query, key.Purpose, key.ExternalRef, key.Algorithm, key.Status, key.Version).
-		Scan(&key.ID, &key.EncryptionCount, &key.EncryptionLimit)
+	err := db.QueryRow(ctx, query, key.ID, key.Purpose, key.ExternalRef, key.Algorithm, key.Status, key.Version).
+		Scan(&key.EncryptionCount, &key.EncryptionLimit)
 	if err != nil {
 		return nil, fmt.Errorf("insert failed: %w", err)
 	}
@@ -200,4 +200,30 @@ func (r *KeysRepo) ReserveUsage(ctx context.Context, id uuid.UUID, count uint64)
 	}
 
 	return nil
+}
+
+func (r *KeysRepo) GetActiveIntermediateKey(ctx context.Context, parentID uuid.UUID) (*model.EncryptionKey, error) {
+	db := r.db
+	query := `
+		SELECT * FROM encryption_keys k
+		         JOIN key_envelopes ke ON ke.key_id = k.id
+		         WHERE k.status = $1
+				AND ke.protector_key_id = $2
+				AND k.encryption_count < k.encryption_limit;`
+
+	key, err := db.Query(ctx, query, model.KeyStatusActive, parentID)
+	if err != nil {
+		return nil, fmt.Errorf("query failed: %w", err)
+	}
+	defer key.Close()
+
+	res, err := pgx.CollectOneRow(key, pgx.RowToAddrOfStructByName[model.EncryptionKey])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, pgx.ErrNoRows
+	}
+	if err != nil {
+		return nil, fmt.Errorf("collect failed: %w", err)
+	}
+
+	return res, nil
 }
