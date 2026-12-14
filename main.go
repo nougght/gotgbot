@@ -11,6 +11,7 @@ import (
 	"gotgbot/repository"
 	database "gotgbot/repository/db"
 	"gotgbot/service"
+	"gotgbot/service/encryption"
 	"gotgbot/usrbot"
 	"log"
 	"net/http"
@@ -40,7 +41,8 @@ func main() {
 	}
 
 	repo := repository.NewRepository(db, cfg)
-	services := service.New(cfg, repo)
+	keyManager := encryption.NewKeyManager(cfg, repo.KeysRepo, nil)
+	services := service.New(cfg, repo, keyManager)
 
 	bot, err := bot.NewTgBot(cfg, repo)
 	if err != nil {

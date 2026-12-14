@@ -5,31 +5,32 @@ import (
 	"fmt"
 	"gotgbot/config"
 	"gotgbot/model"
-	"gotgbot/repository"
 	"uuid"
 )
 
-type EncryptionService struct {
-	KeysRepo *repository.KeysRepo
-	cfg      *config.Config
-}
+type (
+	EncryptionService struct {
+		keyManager model.KeyManager
+		cfg        *config.Config
+	}
+)
 
-func NewEncryptionService(cfg *config.Config, keysRepo *repository.KeysRepo) *EncryptionService {
+func NewEncryptionService(cfg *config.Config, keyManager model.KeyManager) *EncryptionService {
 	return &EncryptionService{
-		cfg:      cfg,
-		KeysRepo: keysRepo,
+		cfg:        cfg,
+		keyManager: keyManager,
 	}
 }
 
 func (s *EncryptionService) Start(ctx context.Context) error {
-	empty, err := s.KeysRepo.IsEmpty(ctx)
+	empty, err := s.keyManager.IsEmpty(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to check if keys repo is empty: %w", err)
 	}
 
 	if empty {
 
-		_, err = s.KeysRepo.Create(ctx, &model.EncryptionKey{
+		_, err = s.keyManager.CreateKey(ctx, &model.EncryptionKey{
 			Purpose:     model.KeyPurposeKeyEncryption,
 			Algorithm:   model.KeyAlgorithmAES256GCM,
 			Status:      model.KeyStatusActive,
@@ -48,7 +49,7 @@ func (s *EncryptionService) Start(ctx context.Context) error {
 }
 
 func (s *EncryptionService) GetKeyByID(ctx context.Context, keyID uuid.UUID) (*model.EncryptionKey, error) {
-	key, err := s.KeysRepo.GetByID(ctx, keyID)
+	key, err := s.keyManager.GetKeyByID(ctx, keyID, false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get key: %w", err)
 	}
@@ -56,7 +57,7 @@ func (s *EncryptionService) GetKeyByID(ctx context.Context, keyID uuid.UUID) (*m
 }
 
 func (s *EncryptionService) GetKeyByExternalRef(ctx context.Context, externalRef string) (*model.EncryptionKey, error) {
-	key, err := s.KeysRepo.GetExternal(ctx, externalRef)
+	key, err := s.keyManager.GetKeyByExternalRef(ctx, externalRef)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get key: %w", err)
 	}
@@ -64,7 +65,7 @@ func (s *EncryptionService) GetKeyByExternalRef(ctx context.Context, externalRef
 }
 
 func (s *EncryptionService) GetKeyTest(ctx context.Context) (*model.EncryptionKey, error) {
-	key, err := s.KeysRepo.GetExternal(ctx, "local:master:v1")
+	key, err := s.keyManager.GetKeyByExternalRef(ctx, "local:master:v1")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get key: %w", err)
 	}

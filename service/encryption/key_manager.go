@@ -18,12 +18,8 @@ import (
 )
 
 type (
-	KeyManagerInt interface {
-		ResolveKey(ctx context.Context, keyID uuid.UUID) ([]byte, error)
-		GetOrCreateIntermediateKey(ctx context.Context, parentKeyID uuid.UUID) (uuid.UUID, error)
-	}
 	KeyManager struct {
-		repo repository.KeysRepo
+		repo *repository.KeysRepo
 		// cache with fixed ttl
 		cache *ttlcache.Cache[uuid.UUID, *model.KeyEntry]
 		// mutex for separate block operations
@@ -44,14 +40,14 @@ const (
 	keyAADTemplate = "{{.id}}:{{.purpose}}:{{.parentKeyID}}"
 )
 
-func NewKeyManager(cfg config.Config, repo repository.KeysRepo, externalResolver ExternalResolverFunc) KeyManager {
+func NewKeyManager(cfg *config.Config, repo *repository.KeysRepo, externalResolver ExternalResolverFunc) *KeyManager {
 	cache := ttlcache.New[uuid.UUID, *model.KeyEntry](
 		// fixed ttl, without extension on read
 		ttlcache.WithDisableTouchOnHit[uuid.UUID, *model.KeyEntry](),
 		// TODO: add key ttl to config
 		ttlcache.WithTTL[uuid.UUID, *model.KeyEntry](model.DefaultKeyCacheTTL),
 	)
-	return KeyManager{
+	return &KeyManager{
 		repo:    repo,
 		cache:   cache,
 		extFunc: externalResolver,
@@ -172,6 +168,28 @@ func (m *KeyManager) getKey(ctx context.Context, keyID uuid.UUID) (*model.Encryp
 	}
 
 	return key, nil
+}
+
+func (m *KeyManager) CreateKey(ctx context.Context, key *model.EncryptionKey) (*model.EncryptionKey, error) {
+	return m.repo.Create(ctx, key)
+}
+
+func (m *KeyManager) GetKeyByID(ctx context.Context, id uuid.UUID, withEnvelopes bool) (*model.EncryptionKey, error) {
+	return m.repo.GetByID(ctx, id, withEnvelopes)
+}
+
+// LoadEnvelopesByTypes loads envelopes with any of types provided,
+// if types is nil, loads all types
+func (m *KeyManager) LoadEnvelopesByTypes(ctx context.Context, key *model.EncryptionKey, types []model.EnvelopeType) (*model.EncryptionKey, error) {
+	return m.repo.LoadEnvelopesByTypes(ctx, key, types)
+}
+
+func (m *KeyManager) GetKeyByExternalRef(ctx context.Context, externalRef string) (*model.EncryptionKey, error) {
+	return m.repo.GetExternal(ctx, externalRef)
+}
+
+func (m *KeyManager) IsEmpty(ctx context.Context) (bool, error) {
+	return m.repo.IsEmpty(ctx)
 }
 
 func buildKeyAAD(key *model.EncryptionKey, parentID uuid.UUID) ([]byte, error) {
