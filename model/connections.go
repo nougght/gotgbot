@@ -23,7 +23,7 @@ type (
 	Credentials struct {
 		ConnectionID     uuid.UUID   `db:"connection_id"`
 		KeyID            uuid.UUID   `db:"key_id"`
-		AuthType         OAuthType   `db:"auth_type"`
+		AuthType         AuthType    `db:"auth_type"`
 		EncryptedPayload []byte      `db:"encrypted_payload"`
 		Version          int64       `db:"version"`
 		CreatedAt        time.Time   `db:"created_at"`
@@ -55,14 +55,14 @@ type (
 	}
 
 	ConnectionProvider string
-	OAuthType          string
+	AuthType           string
 )
 
 const (
 	ConnectionProviderGoogle   ConnectionProvider = "google"
 	ConnectionProviderTelegram ConnectionProvider = "telegram"
 
-	OAuthTypeOAuth2    OAuthType = "oauth2"
-	OAuthTypeBasicAuth OAuthType = "basic_auth"
-	OAuthTypeSession   OAuthType = "session"
+	AuthTypeOAuth2    AuthType = "oauth2"
+	AuthTypeBasicAuth AuthType = "basic_auth"
+	AuthTypeSession   AuthType = "session"
 )

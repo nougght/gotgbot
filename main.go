@@ -41,7 +41,12 @@ func main() {
 	}
 
 	repo := repository.NewRepository(db, cfg)
-	keyManager := encryption.NewKeyManager(cfg, repo.KeysRepo, nil)
+	keyManager := encryption.NewKeyManager(cfg, repo.KeysRepo, func(ctx context.Context, externalRef string) ([]byte, error) {
+		if externalRef == cfg.MasterKeyRef {
+			return []byte(cfg.MasterKey), nil
+		}
+		return nil, fmt.Errorf("unknown external key ref: %s", externalRef)
+	})
 	services := service.New(cfg, repo, keyManager)
 
 	bot, err := bot.NewTgBot(cfg, repo)

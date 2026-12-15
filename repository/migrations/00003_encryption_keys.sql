@@ -18,7 +18,7 @@ CREATE TABLE encryption_keys(
 );
 
 CREATE TABLE key_envelopes (
-    id UUID PRIMARY KEY,
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     key_id UUID NOT NULL REFERENCES encryption_keys(id),
     -- only if we store parent key
     protector_key_id UUID REFERENCES encryption_keys(id),

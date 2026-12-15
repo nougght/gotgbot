@@ -73,6 +73,10 @@ type (
 	KeyStatus    string
 
 	EnvelopeType string
+
+	AAD interface {
+		Encode() []byte
+	}
 )
 
 const (

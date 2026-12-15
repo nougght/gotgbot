@@ -10,6 +10,7 @@ import (
 	"gotgbot/model"
 	"gotgbot/repository"
 	"gotgbot/util"
+	"log"
 	"text/template"
 	"uuid"
 
@@ -22,7 +23,8 @@ type (
 	KeyManager struct {
 		repo *repository.KeysRepo
 		// cache with fixed ttl
-		cache *ttlcache.Cache[uuid.UUID, *model.KeyEntry]
+		cache                 *ttlcache.Cache[uuid.UUID, *model.KeyEntry]
+		externalRefKeyIDCache *ttlcache.Cache[string, *uuid.UUID]
 		// mutex for separate block operations
 		mu keymutex.Map[uuid.UUID]
 
@@ -48,10 +50,16 @@ func NewKeyManager(cfg *config.Config, repo *repository.KeysRepo, externalResolv
 		// TODO: add key ttl to config
 		ttlcache.WithTTL[uuid.UUID, *model.KeyEntry](model.DefaultKeyCacheTTL),
 	)
+	externalRefKeyIDCache := ttlcache.New[string, *uuid.UUID](
+		// fixed ttl, without extension on read
+		ttlcache.WithDisableTouchOnHit[string, *uuid.UUID](),
+		// TODO: add key ttl to config
+		ttlcache.WithTTL[string, *uuid.UUID](model.DefaultKeyCacheTTL))
 	return &KeyManager{
-		repo:    repo,
-		cache:   cache,
-		extFunc: externalResolver,
+		repo:                  repo,
+		cache:                 cache,
+		externalRefKeyIDCache: externalRefKeyIDCache,
+		extFunc:               externalResolver,
 	}
 }
 
@@ -63,6 +71,7 @@ func (m *KeyManager) ResolveKeyEntry(ctx context.Context, keyID uuid.UUID) (res 
 
 	cached := m.cache.Get(keyID)
 	if cached != nil {
+		log.Println("resolve key from cache")
 		return cached.Value(), nil
 	}
 
@@ -79,6 +88,14 @@ func (m *KeyManager) ResolveKeyEntry(ctx context.Context, keyID uuid.UUID) (res 
 		Status:    key.Status,
 	}
 
+	defer func() {
+		if err != nil {
+			return
+		}
+		// store new key entry in cache
+		m.cache.Set(keyID, res, ttlcache.DefaultTTL)
+	}()
+
 	// load external key
 	if key.ExternalRef != nil {
 		payload, err := m.extFunc(ctx, *key.ExternalRef)
@@ -87,6 +104,7 @@ func (m *KeyManager) ResolveKeyEntry(ctx context.Context, keyID uuid.UUID) (res 
 		}
 
 		res.Payload = payload
+		m.externalRefKeyIDCache.Set(*key.ExternalRef, &key.ID, ttlcache.DefaultTTL)
 		return res, nil
 	}
 
@@ -95,7 +113,7 @@ func (m *KeyManager) ResolveKeyEntry(ctx context.Context, keyID uuid.UUID) (res 
 		return nil, err
 	}
 	if len(key.Envelopes) == 0 {
-		return nil, fmt.Errorf("resolve failed, empty symmetric envelopes")
+		return nil, fmt.Errorf("resolve failed for key %s: no symmetric envelope", keyID)
 	}
 
 	envelope := key.Envelopes[0]
@@ -119,9 +137,6 @@ func (m *KeyManager) ResolveKeyEntry(ctx context.Context, keyID uuid.UUID) (res 
 	}
 
 	res.Payload = decryptedPayload
-
-	// store new key entry in cache
-	m.cache.Set(keyID, res, ttlcache.DefaultTTL)
 
 	return res, nil
 }
@@ -166,17 +181,14 @@ func (m *KeyManager) NewKeyWithParent(ctx context.Context, parentKeyID uuid.UUID
 
 	newKeyPayload := util.Gen32()
 	key := &model.EncryptionKey{
-		ID:      uuid.New(),
-		Purpose: purpose,
+		ID:        uuid.New(),
+		Purpose:   purpose,
+		Status:    model.KeyStatusActive,
+		Algorithm: model.KeyAlgorithmAES256GCM,
 	}
-	aad, err := buildKeyAAD(&model.EncryptionKey{ID: uuid.New(), Purpose: model.KeyPurposeKeyEncryption}, parentKeyID)
+	aad, err := buildKeyAAD(key, parentKeyID)
 	if err != nil {
 		return nil, fmt.Errorf("failed build AAD: %w", err)
-	}
-
-	key, err = m.repo.Create(ctx, key)
-	if err != nil {
-		return nil, fmt.Errorf("failed create key: %w", err)
 	}
 
 	encryptedPayload, err := m.WrapKey(ctx, parentKey, newKeyPayload, aad)
@@ -184,7 +196,7 @@ func (m *KeyManager) NewKeyWithParent(ctx context.Context, parentKeyID uuid.UUID
 		return nil, fmt.Errorf("failed wrap key: %w", err)
 	}
 
-	envelope, err := m.repo.AddEnvelope(ctx,
+	key.Envelopes = []*model.KeyEnvelope{
 		&model.KeyEnvelope{
 			KeyID:            key.ID,
 			ProtectorKeyID:   &parentKeyID,
@@ -192,9 +204,11 @@ func (m *KeyManager) NewKeyWithParent(ctx context.Context, parentKeyID uuid.UUID
 			FormatVersion:    1,
 			EncryptedPayload: encryptedPayload,
 		},
-	)
+	}
 
-	key.Envelopes = append(key.Envelopes, envelope)
+	if _, err := m.repo.Create(ctx, key); err != nil {
+		return nil, fmt.Errorf("failed create wrapped key: %w", err)
+	}
 
 	keyEntry := &model.KeyEntry{
 		ID:        key.ID,
@@ -239,6 +253,10 @@ func (m *KeyManager) CreateKey(ctx context.Context, key *model.EncryptionKey) (*
 	return m.repo.Create(ctx, key)
 }
 
+func (m *KeyManager) AddEnvelope(ctx context.Context, envelope *model.KeyEnvelope) (*model.KeyEnvelope, error) {
+	return m.repo.AddEnvelope(ctx, envelope)
+}
+
 func (m *KeyManager) GetKeyByID(ctx context.Context, id uuid.UUID, withEnvelopes bool) (*model.EncryptionKey, error) {
 	return m.repo.GetByID(ctx, id, withEnvelopes)
 }
@@ -249,8 +267,40 @@ func (m *KeyManager) LoadEnvelopesByTypes(ctx context.Context, key *model.Encryp
 	return m.repo.LoadEnvelopesByTypes(ctx, key, types)
 }
 
-func (m *KeyManager) GetKeyByExternalRef(ctx context.Context, externalRef string) (*model.EncryptionKey, error) {
+func (m *KeyManager) GetExternalKey(ctx context.Context, externalRef string) (*model.EncryptionKey, error) {
 	return m.repo.GetExternal(ctx, externalRef)
+}
+
+func (m *KeyManager) ResolveExternalKey(ctx context.Context, externalRef string) (*model.KeyEntry, error) {
+	cached := m.externalRefKeyIDCache.Get(externalRef)
+	if cached != nil {
+		return m.ResolveKeyEntry(ctx, *cached.Value())
+	}
+
+	key, err := m.repo.GetExternal(ctx, externalRef)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("not found key with external ref '%s': %w", externalRef, ErrKeyNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get Key")
+	}
+
+	payload, err := m.extFunc(ctx, externalRef)
+	if err != nil {
+		return nil, fmt.Errorf("failed resolve external key: %w", err)
+	}
+
+	res := &model.KeyEntry{
+		ID:        key.ID,
+		Purpose:   key.Purpose,
+		Algorithm: key.Algorithm,
+		Status:    key.Status,
+		Payload:   payload,
+	}
+
+	m.externalRefKeyIDCache.Set(externalRef, &key.ID, ttlcache.DefaultTTL)
+	m.cache.Set(key.ID, res, ttlcache.DefaultTTL)
+	return res, nil
 }
 
 func (m *KeyManager) IsEmpty(ctx context.Context) (bool, error) {

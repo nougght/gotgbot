@@ -15,21 +15,39 @@ import (
 
 type (
 	ConnService struct {
-		connRepo    *repository.ConnectionRepo
-		cfg         *config.Config
-		keyProvider KeyProvider
+		connRepo  *repository.ConnectionRepo
+		cfg       *config.Config
+		ecnryptor Encryptor
 	}
 
-	KeyProvider interface {
-		GetKeyTest(ctx context.Context) (*model.EncryptionKey, error)
+	Encryptor interface {
+		Encrypt(ctx context.Context, keyID uuid.UUID, plaintext []byte, aad []byte) ([]byte, error)
+		EncryptByKey(ctx context.Context, key model.KeyEntry, plaintext []byte, aad []byte) ([]byte, error)
+		Decrypt(ctx context.Context, keyID uuid.UUID, ciphertext []byte, aad []byte) ([]byte, error)
+		GetSystemEncryptionKey(ctx context.Context) (*model.KeyEntry, error)
+	}
+
+	ConnCredsAAD struct {
+		ConnectionID uuid.UUID
+		KeyID        uuid.UUID
+		AuthType     model.AuthType
+		Provider     string
 	}
 )
 
-func NewConnService(cfg *config.Config, repo *repository.ConnectionRepo, provider KeyProvider) *ConnService {
+var (
+	_ model.AAD = (*ConnCredsAAD)(nil)
+)
+
+func (c *ConnCredsAAD) Encode() []byte {
+	return []byte(fmt.Sprintf("%s:%s:%s:%s", c.ConnectionID.String(), c.KeyID.String(), c.AuthType, c.Provider))
+}
+
+func NewConnService(cfg *config.Config, repo *repository.ConnectionRepo, encryptor Encryptor) *ConnService {
 	return &ConnService{
-		cfg:         cfg,
-		connRepo:    repo,
-		keyProvider: provider,
+		cfg:       cfg,
+		connRepo:  repo,
+		ecnryptor: encryptor,
 	}
 }
 
@@ -57,8 +75,18 @@ func (s *ConnService) GetSessionByConnID(ctx context.Context, connID uuid.UUID) 
 		return nil, fmt.Errorf("failed to get creds: %w", err)
 	}
 
+	decryptedPayload, err := s.ecnryptor.Decrypt(ctx, creds.KeyID, creds.EncryptedPayload, (&ConnCredsAAD{
+		ConnectionID: connID,
+		KeyID:        creds.KeyID,
+		AuthType:     creds.AuthType,
+		Provider:     string(model.ConnectionProviderTelegram),
+	}).Encode())
+	if err != nil {
+		return nil, fmt.Errorf("failed to decrypt session data: %w", err)
+	}
+
 	var tgCreds model.TelegramCredentials
-	err = json.Unmarshal(creds.EncryptedPayload, &tgCreds)
+	err = json.Unmarshal(decryptedPayload, &tgCreds)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal session data: %w", err)
 	}
@@ -75,21 +103,34 @@ func (s *ConnService) StoreSession(ctx context.Context, connID uuid.UUID, data [
 	if err != nil {
 		return fmt.Errorf("failed to marshal session: %w", err)
 	}
-	return s.connRepo.SaveCredsEncryptedPayload(ctx, connID, bytes)
+
+	key, err := s.getConnEncryptionKey(ctx)
+	if err != nil {
+		return err
+	}
+
+	// TODO: add DEK
+	encrypted, err := s.ecnryptor.EncryptByKey(ctx, *key, bytes, (&ConnCredsAAD{
+		ConnectionID: connID,
+		KeyID:        key.ID,
+		AuthType:     model.AuthTypeSession,
+		Provider:     string(model.ConnectionProviderTelegram),
+	}).Encode())
+	if err != nil {
+		return fmt.Errorf("failed to encrypt session: %w", err)
+	}
+
+	return s.connRepo.SaveCredsKeyAndPayload(ctx, connID, key.ID, encrypted)
 }
 
 func (s *ConnService) NewSession(ctx context.Context, userID uuid.UUID, accountID int64, data []byte) (uuid.UUID, error) {
-	key, err := s.keyProvider.GetKeyTest(ctx)
-	if err != nil {
-		return uuid.Nil(), fmt.Errorf("failed to get key: %w", err)
-	}
 	bytes, err := json.Marshal(model.TelegramCredentials{
 		Session: data,
 	})
 	if err != nil {
 		return uuid.Nil(), fmt.Errorf("failed to marshal session: %w", err)
 	}
-	// TODO: implement encryption
+
 	connection := &model.Connection{
 		UserID:            userID,
 		Provider:          model.ConnectionProviderTelegram,
@@ -97,11 +138,27 @@ func (s *ConnService) NewSession(ctx context.Context, userID uuid.UUID, accountI
 		DisplayName:       "tg conn",
 		Metadata:          make(map[string]interface{}),
 		Credentials: &model.Credentials{
-			AuthType:         model.OAuthTypeSession,
-			EncryptedPayload: bytes,
-			KeyID:            key.ID,
+			AuthType: model.AuthTypeSession,
 		},
 	}
+
+	key, err := s.getConnEncryptionKey(ctx)
+	if err != nil {
+		return uuid.Nil(), err
+	}
+
+	encrypted, err := s.ecnryptor.EncryptByKey(ctx, *key, bytes, (&ConnCredsAAD{
+		ConnectionID: connection.ID,
+		KeyID:        key.ID,
+		AuthType:     connection.Credentials.AuthType,
+		Provider:     string(connection.Provider),
+	}).Encode())
+	if err != nil {
+		return uuid.Nil(), fmt.Errorf("failed to encrypt session: %w", err)
+	}
+
+	connection.Credentials.KeyID = key.ID
+	connection.Credentials.EncryptedPayload = encrypted
 
 	connection, err = s.connRepo.CreateConnectionWithCredentials(ctx, connection)
 	if err != nil {
@@ -109,4 +166,55 @@ func (s *ConnService) NewSession(ctx context.Context, userID uuid.UUID, accountI
 	}
 
 	return connection.ID, nil
+}
+
+func (s *ConnService) NewGMConnection(ctx context.Context, userID uuid.UUID, accountID int64, data []byte) (uuid.UUID, error) {
+	bytes, err := json.Marshal(model.OAuthCredentials{})
+	if err != nil {
+		return uuid.Nil(), fmt.Errorf("failed to marshal session: %w", err)
+	}
+
+	connection := &model.Connection{
+		UserID:            userID,
+		Provider:          model.ConnectionProviderTelegram,
+		ExternalAccountID: strconv.FormatInt(accountID, 10),
+		DisplayName:       "tg conn",
+		Metadata:          make(map[string]interface{}),
+		Credentials: &model.Credentials{
+			AuthType: model.AuthTypeSession,
+		},
+	}
+
+	key, err := s.getConnEncryptionKey(ctx)
+	if err != nil {
+		return uuid.Nil(), err
+	}
+
+	encrypted, err := s.ecnryptor.EncryptByKey(ctx, *key, bytes, (&ConnCredsAAD{
+		ConnectionID: connection.ID,
+		KeyID:        key.ID,
+		AuthType:     connection.Credentials.AuthType,
+		Provider:     string(connection.Provider),
+	}).Encode())
+	if err != nil {
+		return uuid.Nil(), fmt.Errorf("failed to encrypt session: %w", err)
+	}
+
+	connection.Credentials.KeyID = key.ID
+	connection.Credentials.EncryptedPayload = encrypted
+
+	connection, err = s.connRepo.CreateConnectionWithCredentials(ctx, connection)
+	if err != nil {
+		return uuid.Nil(), fmt.Errorf("failed to create new session: %w", err)
+	}
+
+	return connection.ID, nil
+}
+
+func (s *ConnService) getConnEncryptionKey(ctx context.Context) (*model.KeyEntry, error) {
+	key, err := s.ecnryptor.GetSystemEncryptionKey(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get connection encryption key: %w", err)
+	}
+	return key, nil
 }

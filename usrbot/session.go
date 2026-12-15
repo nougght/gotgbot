@@ -60,8 +60,12 @@ func (s *SessionStorage) LoadSession(ctx context.Context) (res []byte, err error
 		log.Printf("not found session")
 		return nil, session.ErrNotFound
 	}
+	if err != nil {
+		log.Printf("failed to load session: %s", err.Error())
+		return nil, session.ErrNotFound
+	}
 	//log.Printf("loaded  session: %s", res)
-	return res, err
+	return res, nil
 }
 
 func (s *SessionStorage) StoreSession(ctx context.Context, data []byte) error {
@@ -70,7 +74,11 @@ func (s *SessionStorage) StoreSession(ctx context.Context, data []byte) error {
 		user   *tg.User
 		connID uuid.UUID
 	)
-	defer log.Printf("store session error: %v", err)
+	defer func() {
+		if err != nil {
+			log.Printf("store session error: %v", err)
+		}
+	}()
 	// if its first session for user, create new session
 	if s.connectionID == uuid.Nil() {
 		user, err = s.userProvider.Self(ctx)

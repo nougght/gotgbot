@@ -39,12 +39,13 @@ type (
 
 	KeyManager interface {
 		ResolveKeyEntry(ctx context.Context, keyID uuid.UUID) (res *KeyEntry, err error)
+		ResolveExternalKey(ctx context.Context, externalRef string) (*KeyEntry, error)
+		GetOrCreateIntermediateKey(ctx context.Context, parentKeyID uuid.UUID) (*KeyEntry, error)
 		UnwrapKey(ctx context.Context, parentKey *KeyEntry, encryptedPayload []byte, aad []byte) ([]byte, error)
 		WrapKey(ctx context.Context, parentKey *KeyEntry, payload []byte, aad []byte) ([]byte, error)
 
 		IsEmpty(ctx context.Context) (bool, error)
 		CreateKey(ctx context.Context, key *EncryptionKey) (*EncryptionKey, error)
 		GetKeyByID(ctx context.Context, keyID uuid.UUID, withEnvelopes bool) (*EncryptionKey, error)
-		GetKeyByExternalRef(ctx context.Context, externalRef string) (*EncryptionKey, error)
 	}
 )

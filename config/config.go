@@ -19,6 +19,7 @@ type Config struct {
 	GoogleClientSecret string `env:"GOOGLE_CLIENT_SECRET,required"`
 	GoogleRedirectURL  string `env:"GOOGLE_REDIRECT_URL,required"`
 	MasterKey          string `env:"MASTER_KEY_64,required"`
+	MasterKeyRef       string `env:"MASTER_KEY_REF,required"`
 	Postgres           database.PostgresConfig
 }
 

@@ -112,7 +112,7 @@ func (b *TgBot) initHandlers(updates <-chan telego.Update) (bh *th.BotHandler) {
 			_, userID, page := parsePageData(q.Data)
 			err := b.updateListMessagesMessage(ctx, m, userID, page)
 			if err != nil {
-				log.Printf("failed to update msg: %w", err)
+				log.Printf("failed to update msg: %s", err.Error())
 			}
 		}
 		return ctx.Bot().AnswerCallbackQuery(ctx, tu.CallbackQuery(q.ID))

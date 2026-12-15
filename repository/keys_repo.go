@@ -26,7 +26,17 @@ func NewKeysRepo(db database.DB, cfg *config.Config) *KeysRepo {
 }
 
 func (r *KeysRepo) Create(ctx context.Context, key *model.EncryptionKey) (*model.EncryptionKey, error) {
-	db := r.db
+	if err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		txRepo := *r
+		txRepo.db = tx
+		return txRepo.insertKey(ctx, key)
+	}); err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+func (r *KeysRepo) insertKey(ctx context.Context, key *model.EncryptionKey) error {
 	query := `
 		INSERT INTO encryption_keys(
 			 id, purpose, external_ref, algorithm, status, version                   
@@ -34,34 +44,19 @@ func (r *KeysRepo) Create(ctx context.Context, key *model.EncryptionKey) (*model
 		VALUES($1, $2, $3, $4, $5, $6)
 		RETURNING encryption_count, encryption_limit;`
 
-	err := db.QueryRow(ctx, query, key.ID, key.Purpose, key.ExternalRef, key.Algorithm, key.Status, key.Version).
+	err := r.db.QueryRow(ctx, query, key.ID, key.Purpose, key.ExternalRef, key.Algorithm, key.Status, key.Version).
 		Scan(&key.EncryptionCount, &key.EncryptionLimit)
 	if err != nil {
-		return nil, fmt.Errorf("insert failed: %w", err)
+		return fmt.Errorf("insert failed: %w", err)
 	}
 
-	queryEnvelope := `
-		INSERT INTO key_envelopes(
-			 key_id, protector_key_id, type, format_version, encrypted_payload, parameters
-		)
-		VALUES($1, $2, $3, $4, $5, $6)
-		RETURNING id;`
-	batch := &pgx.Batch{}
-	for _, e := range key.Envelopes {
-		batch.Queue(queryEnvelope, e.KeyID, e.ProtectorKeyID, e.Type, e.FormatVersion, e.EncryptedPayload, e.Parameters)
-	}
-
-	br := db.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for i := range key.Envelopes {
-		err := br.QueryRow().Scan(&key.Envelopes[i].ID)
-		if err != nil {
-			return nil, fmt.Errorf("insert envelope failed: %w", err)
+	for _, envelope := range key.Envelopes {
+		if _, err := r.AddEnvelope(ctx, envelope); err != nil {
+			return err
 		}
 	}
 
-	return key, nil
+	return nil
 }
 
 func (r *KeysRepo) GetByID(ctx context.Context, id uuid.UUID, withEnvelopes bool) (*model.EncryptionKey, error) {
@@ -95,10 +90,6 @@ func (r *KeysRepo) GetByID(ctx context.Context, id uuid.UUID, withEnvelopes bool
 // LoadEnvelopesByTypes loads envelopes with any of types provided,
 // if types is nil, loads all types
 func (r *KeysRepo) LoadEnvelopesByTypes(ctx context.Context, key *model.EncryptionKey, types []model.EnvelopeType) (*model.EncryptionKey, error) {
-	if types == nil {
-		types = model.AllEnvelopeTypes()
-	}
-
 	envelopes, err := r.getEnvelopes(ctx, key.ID, types)
 	if errors.Is(err, sql.ErrNoRows) {
 		return key, nil
@@ -117,7 +108,7 @@ func (r *KeysRepo) getEnvelopes(ctx context.Context, keyId uuid.UUID, types []mo
 	queryEnvolopes := `
 		SELECT * FROM key_envelopes 
 		WHERE key_id = $1
-			AND type = ANY($2);`
+			AND ($2::text[] IS NULL OR type = ANY($2));`
 	rows, err := db.Query(ctx, queryEnvolopes, keyId, types)
 	if err != nil {
 		return nil, fmt.Errorf("query envelopes failed: %w", err)
@@ -205,7 +196,7 @@ func (r *KeysRepo) ReserveUsage(ctx context.Context, id uuid.UUID, count uint64)
 func (r *KeysRepo) GetActiveIntermediateKey(ctx context.Context, parentID uuid.UUID) (*model.EncryptionKey, error) {
 	db := r.db
 	query := `
-		SELECT * FROM encryption_keys k
+		SELECT k.* FROM encryption_keys k
 		         JOIN key_envelopes ke ON ke.key_id = k.id
 		         WHERE k.status = $1
 				AND ke.protector_key_id = $2
@@ -226,4 +217,21 @@ func (r *KeysRepo) GetActiveIntermediateKey(ctx context.Context, parentID uuid.U
 	}
 
 	return res, nil
+}
+
+func (r *KeysRepo) DeleteKeyAndEnvelopes(ctx context.Context, id uuid.UUID) error {
+	db := r.db
+	query := `DELETE FROM key_envelopes WHERE key_id = $1;`
+	_, err := db.Exec(ctx, query, id)
+	if err != nil {
+		return fmt.Errorf("delete envelopes failed: %w", err)
+	}
+
+	query = `DELETE FROM encryption_keys WHERE id = $1;`
+	_, err = db.Exec(ctx, query, id)
+	if err != nil {
+		return fmt.Errorf("delete envelopes failed: %w", err)
+	}
+
+	return nil
 }

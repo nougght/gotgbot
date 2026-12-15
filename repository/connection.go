@@ -99,15 +99,16 @@ func (s *ConnectionRepo) GetCredsByConnID(ctx context.Context, connID uuid.UUID)
 	return res, err
 }
 
-func (s *ConnectionRepo) SaveCredsEncryptedPayload(ctx context.Context, connectionID uuid.UUID, payload []byte) error {
+func (s *ConnectionRepo) SaveCredsKeyAndPayload(ctx context.Context, connectionID uuid.UUID, keyID uuid.UUID, payload []byte) error {
 	// TODO: add lock for update
 	query := `
 		UPDATE connection_credentials
 		SET encrypted_payload = $1,
+		    key_id = $2,
 		    version = version + 1
-		WHERE connection_id = $2;`
+		WHERE connection_id = $3;`
 
-	_, err := s.db.Exec(ctx, query, payload, connectionID)
+	_, err := s.db.Exec(ctx, query, payload, keyID, connectionID)
 	if err != nil {
 		return fmt.Errorf("failed to update creds: %w", err)
 	}
