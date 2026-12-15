@@ -53,7 +53,7 @@ func (s *ConnectionRepo) GetUserConnsByProvider(
 	return res, err
 }
 
-func (s *ConnectionRepo) GetUserConnByProviderAndAccountID(ctx context.Context, userID uuid.UUID, provider model.ConnectionProvider, accountID string) (creds *model.Connection, err error) {
+func (s *ConnectionRepo) GetUserConnByProviderAndAccountID(ctx context.Context, userID uuid.UUID, provider model.ConnectionProvider, accountID string, withCreds bool) (conn *model.Connection, err error) {
 	query := `
 		SELECT * FROM connections
 		WHERE user_id = $1 AND provider = $2 AND external_account_id = $3;`
@@ -67,10 +67,18 @@ func (s *ConnectionRepo) GetUserConnByProviderAndAccountID(ctx context.Context, 
 	res, err := pgx.CollectOneRow(rows, pgx.RowToAddrOfStructByName[model.Connection])
 	if errors.Is(err, pgx.ErrNoRows) {
 		log.Printf("not found session")
-		return nil, session.ErrNotFound
+		return nil, pgx.ErrNoRows
 	}
 	if err != nil {
 		return nil, fmt.Errorf("collect failed: %w", err)
+	}
+
+	if withCreds {
+		creds, err := s.GetCredsByConnID(ctx, res.ID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get creds: %w", err)
+		}
+		res.Credentials = creds
 	}
 
 	return res, err
@@ -119,16 +127,18 @@ func (s *ConnectionRepo) SaveCredsKeyAndPayload(ctx context.Context, connectionI
 func (s *ConnectionRepo) CreateConnectionWithCredentials(ctx context.Context, conn *model.Connection) (*model.Connection, error) {
 	query := `
 		INSERT INTO connections (
+			 id,
 			 user_id,
 			 provider,
 			 external_account_id,
 			 display_name,
 			 metadata
 		)
-		VALUES ($1, $2, $3, $4, $5)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id;
 	`
 	err := s.db.QueryRow(ctx, query,
+		conn.ID,
 		conn.UserID,
 		conn.Provider,
 		conn.ExternalAccountID,

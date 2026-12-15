@@ -21,6 +21,14 @@ type (
 		DeletedAt *time.Time `db:"deleted_at"`
 	}
 	PeerKey dialogs.DialogKey
+
+	OAuthCallback struct {
+		Code             string `form:"code"`
+		State            string `form:"state" binding:"required"`
+		Scope            string `form:"scope"`
+		Error            string `form:"error"`
+		ErrorDescription string `form:"error_description"`
+	}
 )
 
 const (

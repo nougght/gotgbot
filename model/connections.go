@@ -33,10 +33,19 @@ type (
 
 	// Credentials for different auth types
 	OAuthCredentials struct {
-		RefreshToken string    `json:"refresh_token"`
+		RefreshToken []byte    `json:"refresh_token"`
 		ExpiresAt    time.Time `json:"expires_at"`
 		TokenType    string    `json:"token_type"`
 		Scopes       []string  `json:"scopes"`
+	}
+
+	NewOAuthConn struct {
+		UserID       uuid.UUID
+		AccountID    string
+		RefreshToken []byte
+		ExpiresAt    time.Time
+		Scopes       []string
+		Parameters   map[string]any
 	}
 
 	TelegramCredentials struct {
@@ -65,4 +74,9 @@ const (
 	AuthTypeOAuth2    AuthType = "oauth2"
 	AuthTypeBasicAuth AuthType = "basic_auth"
 	AuthTypeSession   AuthType = "session"
+)
+
+var (
+	TempUID        = uuid.MustParse("c2b8114e-7f19-4844-9677-577bd3f802d2")
+	TempTGID int64 = 1393510348
 )

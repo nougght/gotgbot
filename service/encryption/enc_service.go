@@ -123,3 +123,7 @@ func (s *EncryptionService) GetSystemEncryptionKey(ctx context.Context) (*model.
 
 	return intermediate, nil
 }
+
+func (s *EncryptionService) NewDek(ctx context.Context, parentKeyID uuid.UUID) (*model.KeyEntry, error) {
+	return s.keyManager.NewKeyWithParent(ctx, parentKeyID, model.KeyPurposeDataEncryption)
+}

@@ -43,6 +43,7 @@ type (
 		GetOrCreateIntermediateKey(ctx context.Context, parentKeyID uuid.UUID) (*KeyEntry, error)
 		UnwrapKey(ctx context.Context, parentKey *KeyEntry, encryptedPayload []byte, aad []byte) ([]byte, error)
 		WrapKey(ctx context.Context, parentKey *KeyEntry, payload []byte, aad []byte) ([]byte, error)
+		NewKeyWithParent(ctx context.Context, parentKeyID uuid.UUID, purpose KeyPurpose) (*KeyEntry, error)
 
 		IsEmpty(ctx context.Context) (bool, error)
 		CreateKey(ctx context.Context, key *EncryptionKey) (*EncryptionKey, error)

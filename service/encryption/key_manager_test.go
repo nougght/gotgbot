@@ -138,3 +138,39 @@ func TestInt_IntermediateKey(t *testing.T) {
 
 	require.Equal(t, plaintext, string(decrypted))
 }
+
+func TestInt_IntermediateKeyAndDek(t *testing.T) {
+	m := NewKeyManager(cfg, repo, externalResolver)
+	ctx := context.Background()
+
+	m.cache.DeleteAll()
+	parentKey, err := m.ResolveExternalKey(ctx, testExternalRef)
+	require.NoError(t, err)
+
+	newKey, err := m.NewKeyWithParent(ctx, parentKey.ID, model.KeyPurposeKeyEncryption)
+	require.NoError(t, err)
+
+	intermediate, err := m.GetOrCreateIntermediateKey(ctx, newKey.ID)
+	require.NoError(t, err)
+
+	dek, err := m.NewKeyWithParent(ctx, intermediate.ID, model.KeyPurposeDataEncryption)
+	require.NoError(t, err)
+
+	plaintext := "Test Data 123"
+	aad := "test:123"
+
+	encrypted, err := util.EncryptWithRandNonce(dek.Payload, []byte(plaintext), []byte(aad))
+	require.NoError(t, err)
+
+	m.cache.DeleteAll()
+
+	key, err := m.ResolveKeyEntry(ctx, dek.ID)
+	require.NoError(t, err)
+
+	require.Equal(t, dek.Payload, key.Payload)
+
+	decrypted, err := util.DecryptWithRandNonce(key.Payload, encrypted, []byte(aad))
+	require.NoError(t, err)
+
+	require.Equal(t, plaintext, string(decrypted))
+}
