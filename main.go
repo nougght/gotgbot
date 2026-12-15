@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	"uuid"
 
 	"gotgbot/bot"
 	"gotgbot/config"
@@ -61,9 +62,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to start encryption service: %s", err.Error())
 	}
-	gmService := gm.NewGmService(cfg, bot)
+	gmService := gm.NewGmService(cfg, bot, services.ConnService)
 
 	bot.SetGmAuthHandler(gmService.GetAuthURL)
+	bot.SetGetConnsHandler(services.ConnService.GetUserConnsByProvider)
+	bot.SetGmInfoHandler(gmService.GetUserInfo)
 
 	err = bot.Start(rootCtx)
 
@@ -75,7 +78,8 @@ func main() {
 		if data.Error != "" {
 			return errors.New(data.Error)
 		}
-		_, err := gmService.ExchangeCode(ctx, data.Code, data.State)
+		token, info, err := gmService.ExchangeCode(ctx, data.Code, data.State)
+		err = gmService.SaveCredsByTokenAndInfo(ctx, uuid.Nil(), token, info)
 		return err
 	})
 	r := gin.New()
