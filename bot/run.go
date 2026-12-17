@@ -210,6 +210,7 @@ func (b *TgBot) handleGmCallback(ctx *th.Context, q telego.CallbackQuery) error 
 	if len(dataParts) == 2 {
 		accountID := dataParts[1]
 		info, err := b.gmInfoHandler(ctx, accountID)
+
 		message := tu.Message(
 			tu.ID(q.From.ID),
 			"",
