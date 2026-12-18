@@ -81,8 +81,11 @@ func HandleAuthCode(ctx context.Context, oauthConfig *oauth2.Config, code string
 	return token, nil
 }
 
-func DoWithGMConn(ctx context.Context, oauthConfig *oauth2.Config, tokenSource oauth2.TokenSource,
-	fn func(ctx context.Context, gm *gmail.Service) error) error {
+func DoWithGMConn(ctx context.Context,
+	oauthConfig *oauth2.Config,
+	tokenSource oauth2.TokenSource,
+	fn func(ctx context.Context, gm *gmail.Service) error,
+) error {
 	svc, err := gmail.NewService(ctx, gopt.WithTokenSource(tokenSource))
 	if err != nil {
 		return fmt.Errorf("failed to create gmail service: %w", err)
@@ -90,8 +93,11 @@ func DoWithGMConn(ctx context.Context, oauthConfig *oauth2.Config, tokenSource o
 	return fn(ctx, svc)
 }
 
-func DoWithGoogleConn(ctx context.Context, oauthConfig *oauth2.Config, tokenSource oauth2.TokenSource,
-	fn func(ctx context.Context, ggl *google.Service) error) error {
+func DoWithGoogleConn(ctx context.Context,
+	oauthConfig *oauth2.Config,
+	tokenSource oauth2.TokenSource,
+	fn func(ctx context.Context, ggl *google.Service) error,
+) error {
 	svc, err := google.NewService(ctx, gopt.WithTokenSource(tokenSource))
 	if err != nil {
 		return fmt.Errorf("failed to create gmail service: %w", err)

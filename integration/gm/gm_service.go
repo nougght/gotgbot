@@ -20,6 +20,8 @@ import (
 type (
 	GmService struct {
 		cfg         *config.Config
+		psCreds     *PubSubCreds
+		psClient    *PubSubClient
 		notifier    Notifier
 		authMap     map[string]*AuthDataWithUserID
 		tokenMap    map[string]oauth2.TokenSource
@@ -50,8 +52,20 @@ var (
 
 func NewGmService(cfg *config.Config, notifier Notifier, connService *conn.ConnService) *GmService {
 	tempUID := uuid.MustParse("c2b8114e-7f19-4844-9677-577bd3f802d2")
+	psCreds := &PubSubCreds{
+		ProjectID:        cfg.GoogleProjectID,
+		TopicName:        cfg.GooglePubSubTopicName,
+		SubscriptionName: cfg.GooglePubSubSubscriptionName,
+		ClientEmail:      cfg.GoogleServiceAccountClientEmail,
+		PrivateKey:       cfg.GoogleServiceAccountPrivateKey,
+		PrivateKeyID:     cfg.GoogleServiceAccountPrivateKeyID,
+	}
+	psClient := NewPubSubClient(psCreds)
+
 	return &GmService{
 		cfg:         cfg,
+		psCreds:     psCreds,
+		psClient:    psClient,
 		notifier:    notifier,
 		connService: connService,
 		oauthConfig: &oauth2.Config{
@@ -65,6 +79,10 @@ func NewGmService(cfg *config.Config, notifier Notifier, connService *conn.ConnS
 		tokenMap: make(map[string]oauth2.TokenSource),
 		tempUID:  tempUID,
 	}
+}
+
+func (s *GmService) Start(ctx context.Context) error {
+	return s.psClient.RunReceiver(ctx, s.MsgHandler)
 }
 
 // gen auth url and store identification data
@@ -102,6 +120,14 @@ func (s *GmService) ExchangeCode(ctx context.Context, code string, state string)
 	}
 
 	return token, info, nil
+}
+
+func (s *GmService) MsgHandler(ctx context.Context, msg *model.GmNotificationData) error {
+	err := s.notifier.NewMessage(ctx, 0, fmt.Sprintf("Получено новое сообщение\nEmail: %s\nHistoryID: %d", msg.EmailAddress, msg.HistoryId))
+	if err != nil {
+		return fmt.Errorf("failed to send notify msg: %w", err)
+	}
+	return nil
 }
 
 func (s *GmService) SaveCredsByTokenAndInfo(ctx context.Context, userID uuid.UUID, token *oauth2.Token, userInfo *google.Userinfo) error {
@@ -179,7 +205,7 @@ func (s *GmService) getUserInfo(ctx context.Context, tokenSource oauth2.TokenSou
 
 	}
 	err := DoWithGoogleConn(ctx, s.oauthConfig, tokenSource, func(ctx context.Context, ggl *google.Service) error {
-		info, err := ggl.Userinfo.Get().Do()
+		info, err := ggl.Userinfo.Get().Context(ctx).Do()
 		if err != nil {
 			return fmt.Errorf("failed to get user info: %w", err)
 		}
@@ -191,4 +217,30 @@ func (s *GmService) getUserInfo(ctx context.Context, tokenSource oauth2.TokenSou
 	}
 
 	return userInfo, nil
+}
+
+func (s *GmService) SubMsgs(ctx context.Context, accountID string) error {
+	token, err := s.resolveTokenSource(ctx, s.tempUID, accountID)
+	if err != nil {
+		return fmt.Errorf("failed to resolve token source: %w", err)
+	}
+
+	err = DoWithGMConn(ctx, s.oauthConfig, token, func(ctx context.Context, gm *gmail.Service) error {
+		response, err := gm.Users.Watch(
+			"me",
+			&gmail.WatchRequest{
+				TopicName: s.psCreds.TopicFullName(),
+			},
+		).Context(ctx).Do()
+		if err != nil {
+			return fmt.Errorf("failed do gm users watch request: %w", err)
+		}
+		log.Printf("gm users watch request: %+v", response)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	return nil
 }

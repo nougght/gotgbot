@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"gotgbot/model"
+	"log"
 
 	"cloud.google.com/go/pubsub/v2"
 	"golang.org/x/oauth2/jwt"
@@ -60,7 +61,13 @@ func (c *PubSubCreds) SubscriptionFullName() string {
 	)
 }
 
-func (c *PubSubClient) Run(ctx context.Context) error {
+func NewPubSubClient(creds *PubSubCreds) *PubSubClient {
+	return &PubSubClient{
+		Creds: creds,
+	}
+}
+
+func (c *PubSubClient) RunReceiver(ctx context.Context, msgHandler func(context.Context, *model.GmNotificationData) error) error {
 	client, err := pubsub.NewClient(ctx,
 		c.Creds.ProjectID,
 		option.WithTokenSource(c.Creds.CreateJWTConfig().TokenSource(ctx)))
@@ -69,17 +76,22 @@ func (c *PubSubClient) Run(ctx context.Context) error {
 	}
 	c.client = client
 
-	sub := c.client.Subscriber(c.Creds.TopicName)
+	sub := c.client.Subscriber(c.Creds.SubscriptionName)
+
 	go func() {
 		err := sub.Receive(ctx, func(ctx context.Context, msg *pubsub.Message) {
 			var data model.GmNotificationData
 			err := json.Unmarshal(msg.Data, &data)
 			if err != nil {
-				fmt.Printf("failed to unmarshal pubsub message: %v\n", err)
-				msg.Nack()
+				log.Printf("failed to unmarshal pubsub message: %v\n", err)
+				msg.Ack()
 				return
 			}
-			fmt.Printf("Received pubsub message: %+v\n", data)
+			log.Printf("Received pubsub message: %+v\n", data)
+			err = msgHandler(ctx, &data)
+			if err != nil {
+				log.Printf("failed to handle pubsub message: %v\n", err)
+			}
 			msg.Ack()
 		})
 		if err != nil {

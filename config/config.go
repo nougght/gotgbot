@@ -1,10 +1,12 @@
 package config
 
 import (
+	"encoding/pem"
 	"fmt"
 	database "gotgbot/repository/db"
 	"gotgbot/util"
 	"log"
+	"strings"
 
 	env "github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
@@ -24,7 +26,7 @@ type Config struct {
 	// for google pubsub access
 	GoogleProjectID                  string `env:"GOOGLE_PROJECT_ID,required"`
 	GooglePubSubTopicName            string `env:"GOOGLE_PUBSUB_TOPIC_NAME,required"`
-	GooglePubSubSubscriptionName     string `env:"GOOGLE_PUB_SUBSCRIPTION_NAME,required"`
+	GooglePubSubSubscriptionName     string `env:"GOOGLE_PUBSUB_SUBSCRIPTION_NAME,required"`
 	GoogleServiceAccountClientEmail  string `env:"GOOGLE_SERVICE_ACCOUNT_CLIENT_EMAIL,required"`
 	GoogleServiceAccountPrivateKeyID string `env:"GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY_ID,required"`
 	GoogleServiceAccountPrivateKey   string `env:"GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY,required"`
@@ -50,5 +52,14 @@ func ReadConfig() (*Config, error) {
 		panic(fmt.Errorf("failed to decode master key: %w", err))
 	}
 	cfg.MasterKey = string(raw)
+
+	cfg.GoogleServiceAccountPrivateKey = strings.ReplaceAll(
+		cfg.GoogleServiceAccountPrivateKey, `\n`, "\n",
+	)
+
+	block, _ := pem.Decode([]byte(cfg.GoogleServiceAccountPrivateKey))
+	if block == nil {
+		return nil, fmt.Errorf("invalid private key PEM")
+	}
 	return &cfg, nil
 }

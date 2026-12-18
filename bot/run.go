@@ -32,6 +32,7 @@ type (
 		gmAuthHandler   func(ctx context.Context, userID int64) (string, error)
 		getConnsHandler func(ctx context.Context, userID uuid.UUID, provider model.ConnectionProvider) (creds []*model.Connection, err error)
 		gmInfoHandler   func(ctx context.Context, accoutnID string) (*google.Userinfo, error)
+		gmSubHandler    func(ctx context.Context, accountID string) error
 	}
 	Provider interface {
 		ListUserMsgs(ctx context.Context, userID, limit, offset int64) ([]*model.Message, error)
@@ -69,6 +70,9 @@ func (b *TgBot) SetGetConnsHandler(handler func(ctx context.Context, userID uuid
 }
 func (b *TgBot) SetGmInfoHandler(handler func(ctx context.Context, accountID string) (*google.Userinfo, error)) {
 	b.gmInfoHandler = handler
+}
+func (b *TgBot) SetGmSubHandler(handler func(ctx context.Context, accountID string) error) {
+	b.gmSubHandler = handler
 }
 
 func (b *TgBot) Start(ctx context.Context) error {
@@ -134,6 +138,10 @@ func (b *TgBot) initHandlers(updates <-chan telego.Update) (bh *th.BotHandler) {
 		b.handleGmCallback(ctx, q)
 		return ctx.Bot().AnswerCallbackQuery(ctx, tu.CallbackQuery(q.ID).WithText("Недоступно"))
 	}, th.CallbackDataPrefix("gm"))
+	bh.HandleCallbackQuery(func(ctx *th.Context, q telego.CallbackQuery) error {
+		b.handleGmSubCallback(ctx, q)
+		return ctx.Bot().AnswerCallbackQuery(ctx, tu.CallbackQuery(q.ID).WithText("Недоступно"))
+	}, th.CallbackDataPrefix("subGm"))
 
 	bh.HandleCallbackQuery(func(ctx *th.Context, q telego.CallbackQuery) error {
 		b.handleGmAuth(ctx, q.From.ID)
@@ -205,6 +213,7 @@ func (b *TgBot) handleUsersShared(ctx *th.Context, message telego.Message) error
 	}
 	return nil
 }
+
 func (b *TgBot) handleGmCallback(ctx *th.Context, q telego.CallbackQuery) error {
 	dataParts := strings.Split(q.Data, ":")
 	if len(dataParts) == 2 {
@@ -220,6 +229,17 @@ func (b *TgBot) handleGmCallback(ctx *th.Context, q telego.CallbackQuery) error 
 			message.Text = fmt.Sprintf("failed to get user info: %s", err.Error())
 		} else {
 			message.Text = fmt.Sprintf("User info:\nID: %s\nEmail: %s\nName: %s", info.Id, info.Email, info.Name)
+		}
+
+		if info != nil {
+			subBtn := tu.InlineKeyboardButton("Подписаться на сообщения").
+				WithCallbackData(fmt.Sprintf("subGm:%s", accountID))
+
+			message = message.WithReplyMarkup(tu.InlineKeyboard(
+				tu.InlineKeyboardRow(
+					subBtn,
+				),
+			))
 		}
 
 		_, err = b.bot.SendMessage(ctx, message)
@@ -272,6 +292,35 @@ func (b *TgBot) handleGmCallback(ctx *th.Context, q telego.CallbackQuery) error 
 	}
 
 	return nil
+}
+
+func (b *TgBot) handleGmSubCallback(ctx *th.Context, q telego.CallbackQuery) {
+	dataParts := strings.Split(q.Data, ":")
+	if len(dataParts) != 2 {
+		log.Printf("unexpected callback data: %s", q.Data)
+		return
+	}
+
+	accountID := dataParts[1]
+	err := b.gmSubHandler(ctx.Context(), accountID)
+	updText := "Подписка успешно добавлена"
+	if err != nil {
+		log.Printf("failed to handle gm sub: %s", err.Error())
+		updText = "Не удалось подписаться на сообщения"
+	}
+
+	switch m := q.Message.(type) {
+	case *telego.Message:
+		_, err = ctx.Bot().EditMessageText(ctx, &telego.EditMessageTextParams{
+			ChatID:    m.Chat.ChatID(),
+			MessageID: m.MessageID,
+			Text:      updText,
+			ParseMode: telego.ModeHTML,
+		})
+	default:
+		log.Printf("failed get message from callback query")
+		return
+	}
 }
 
 //func (b *TgBot) handleGmCallback(ctx *th.Context, q telego.CallbackQuery) error {

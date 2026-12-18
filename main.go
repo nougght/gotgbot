@@ -63,10 +63,15 @@ func main() {
 		log.Fatalf("failed to start encryption service: %s", err.Error())
 	}
 	gmService := gm.NewGmService(cfg, bot, services.ConnService)
+	err = gmService.Start(rootCtx)
+	if err != nil {
+		log.Fatalf("failed to start gm service: %s", err.Error())
+	}
 
 	bot.SetGmAuthHandler(gmService.GetAuthURL)
 	bot.SetGetConnsHandler(services.ConnService.GetUserConnsByProvider)
 	bot.SetGmInfoHandler(gmService.GetUserInfo)
+	bot.SetGmSubHandler(gmService.SubMsgs)
 
 	err = bot.Start(rootCtx)
 
