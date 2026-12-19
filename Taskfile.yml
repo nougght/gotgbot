@@ -35,13 +35,18 @@ tasks:
     desc: build and start server containers
     cmds:
       - docker network inspect proxy >/dev/null 2>&1 || docker network create proxy
-      - '{{.DOCKER_COMPOSE}} up -d --build --remove-orphans'
+      - '{{.DOCKER_COMPOSE}} up -d {{if eq (toString .LOAD) "1"}}--no-build{{else}}--build{{end}} --remove-orphans'
+
+  server-load:
+    desc: load image to docker; download link  https://github.com/nougght/gotgbot/releases/unstable/download/gotgbot.tar.gz
+    cmds:
+      - docker load -i ./gotgbot.tar
 
   server-dbg:
     desc: build and start server containers in debug mode
     cmds:
       - docker network inspect proxy >/dev/null 2>&1 || docker network create proxy
-      - '{{.DOCKER_COMPOSE}} -f ./deploy/docker-compose.debug.yaml up -d --build'
+      - '{{.DOCKER_COMPOSE}} -f ./deploy/docker-compose.debug.yaml up -d {{if eq (toString .LOAD) "1"}}--no-build{{else}}--build{{end}}'
 
   server-down:
     desc: stop and remove server containers
@@ -81,12 +86,14 @@ tasks:
       - docker exec nginx nginx -s reload
       - task: certbot
 
-
   up:
     vars:
       PROD: 1
       DEBUG: '{{.DEBUG | default ""}}'
+      LOAD: '{{.LOAD | default ""}}'
     cmds:
+      - task: server-load
+        if: '{{not (eq .LOAD "")}}'
       - task: server-up
         if: '{{eq .DEBUG ""}}'
       - task: server-dbg

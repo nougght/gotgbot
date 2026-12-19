@@ -1,0 +1,38 @@
+name: kagi ci
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: run
+          tags: gotgbot:latest
+          outputs: type=docker,dest=/tmp/gotgbot.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gotgbot
+          path: /tmp/gotgbot.tar
+          retention-days: 7
+
+      - name: upload package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload unstable /tmp/gotgbot.tar --clobber
