@@ -40,7 +40,8 @@ tasks:
   server-dbg:
     desc: build and start server containers in debug mode
     cmds:
-      - '{{.BACKEND_COMPOSE}} -f ./docker/docker-compose.debug.yaml up -d --build'
+      - docker network inspect proxy >/dev/null 2>&1 || docker network create proxy
+      - '{{.DOCKER_COMPOSE}} -f ./deploy/docker-compose.debug.yaml up -d --build'
 
   server-down:
     desc: stop and remove server containers
@@ -51,7 +52,7 @@ tasks:
     desc: build and start nginx container
     cmds:
       - docker network inspect proxy >/dev/null 2>&1 || docker network create proxy
-      - '{{.NGINX_COMPOSE}}{{if .PROD}} -f ./deploy/nginx-docker-compose.prod.yaml{{end}} up -d --build nginx'
+      - '{{.NGINX_COMPOSE}}{{if .PROD}} -f ./deploy/nginx.rel.docker-compose.yaml{{end}} up -d --build nginx'
 
   certbot:
     desc: request letsencrypt cert for DOMAIN via certbot, EMAIL= required
@@ -80,9 +81,17 @@ tasks:
       - docker exec nginx nginx -s reload
       - task: certbot
 
+
   up:
+    vars:
+      PROD: 1
+      DEBUG: '{{.DEBUG | default ""}}'
     cmds:
-      - task: prepare-nginx-tsl
+      - task: server-up
+        if: '{{eq .DEBUG ""}}'
+      - task: server-dbg
+        if: '{{not (eq .DEBUG "")}}'
+      - task: prepare-nginx-tls
       - task: nginx-up
         ignore_error: true
-      - task: server-up
+      - docker exec nginx nginx -s reload

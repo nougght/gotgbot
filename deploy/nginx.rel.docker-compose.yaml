@@ -1,0 +1,5 @@
+
+services:
+  nginx:
+    volumes:
+      - /conf:/etc/nginx/conf.d

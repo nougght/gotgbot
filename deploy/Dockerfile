@@ -15,10 +15,10 @@ FROM golang:1.27.3-alpine AS dlv
 RUN CGO_ENABLED=0 go install github.com/go-delve/delve/cmd/dlv@v1.27.0
 
 FROM init AS build
-RUN CGO_ENABLED=0 go build -o /build/gotgbot ./main.go
+RUN CGO_ENABLED=0 GOMEMLIMIT=2GiB GOMAXPROCS=2  go build -o /build/gotgbot ./main.go
 
 FROM init AS build-debug
-RUN CGO_ENABLED=0 go build -gcflags="all=-N -l" -o /build/gotgbot ./main.go
+RUN CGO_ENABLED=0 GOMEMLIMIT=2GiB GOMAXPROCS=2 go build -p 1 -gcflags="all=-N -l" -o /build/gotgbot ./main.go
 
 
 
