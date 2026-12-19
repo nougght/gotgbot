@@ -35,4 +35,4 @@ WORKDIR /app/gotgbot
 
 COPY --from=build-debug /build/gotgbot .
 COPY --from=dlv /go/bin/dlv .
-ENTRYPOINT ["./dlv", "exec", "./gotgbot", "--headless", "--listen=:40011", "--api-version=2", "--accept-multiclient", "--continue"]
+ENTRYPOINT ["./dlv", "exec", "./gotgbot", "--headless=true", "--listen=:40011", "--api-version=2", "--accept-multiclient"]

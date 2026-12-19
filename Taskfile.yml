@@ -20,12 +20,6 @@ tasks:
       - docker run -t --rm -v .:/app -w /app/backend golangci/golangci-lint:v2.12.2
         golangci-lint run --no-config -E govet,staticcheck
 
-  build-agent:
-    desc: build agent binaries for linux and windows, saves in bin/
-    cmds:
-      - cd agent && GOOS=linux GOARCH=amd64 go build -o ../bin/agent ./cmd
-      - cd agent && GOOS=windows GOARCH=amd64 go build -o ../bin/agent.exe ./cmd
-
   build-server-bin:
     desc: build server binary for current OS, saves in bin/
     cmds:

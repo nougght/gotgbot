@@ -5,14 +5,19 @@ import (
 	"flag"
 	"fmt"
 	"gotgbot/bot"
+	"gotgbot/model"
 	"gotgbot/repository"
+	"gotgbot/service"
 	"log"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"gotgbot/config"
+
+	env "github.com/caarlos0/env/v11"
 
 	pebbledb "github.com/cockroachdb/pebble"
 	"github.com/go-faster/errors"
@@ -51,25 +56,33 @@ func sessionFolder(phone string) string {
 	return "phone-" + string(out)
 }
 
-type UsrBot struct {
-	config         *config.Config
-	sessionStorage session.Storage
-	client         *telegram.Client
-	api            *tg.Client
-	peerDB         *pebble.PeerStorage
+type (
+	UsrBot struct {
+		config         *config.Config
+		sessionStorage session.Storage
+		client         *telegram.Client
+		api            *tg.Client
+		peerDB         *pebble.PeerStorage
 
-	dispatcher      tg.UpdateDispatcher
-	waiter          *floodwait.Waiter
-	loggedIn        qrlogin.LoggedIn
-	updatesRecovery *updates.Manager
+		dispatcher      tg.UpdateDispatcher
+		waiter          *floodwait.Waiter
+		loggedIn        qrlogin.LoggedIn
+		updatesRecovery *updates.Manager
 
-	tgbot         *bot.TgBot
-	savingNewMsgs *atomic.Bool
+		tgbot         *bot.TgBot
+		savingNewMsgs *atomic.Bool
 
-	repo *repository.Repository
-}
+		repo *repository.Repository
 
-func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *repository.Repository) (*UsrBot, error) {
+		temp *tempData
+	}
+	tempData struct {
+		AccountID int64     `env:"TG_USER_ID"`
+		UserID    uuid.UUID `env:"-"`
+	}
+)
+
+func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *repository.Repository, svc *service.Services) (*UsrBot, error) {
 	var arg struct {
 		FillPeerStorage bool
 		QR              bool
@@ -79,6 +92,12 @@ func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *re
 	flag.BoolVar(&arg.QR, "qr", false, "login via QR code instead of phone number")
 	flag.BoolVar(&arg.Test, "test", false, "use Telegram test servers instead of production")
 	flag.Parse()
+
+	temp, err := env.ParseAs[tempData]()
+	if err != nil {
+		return nil, fmt.Errorf("failed parse temp data: %w", err)
+	}
+	temp.UserID = uuid.MustParse("c2b8114e-7f19-4844-9677-577bd3f802d2")
 
 	// TG_PHONE is phone number in international format.
 	// Like +4123456789.
@@ -126,7 +145,18 @@ func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *re
 	//	Path: filepath.Join(sessionDir, "session.json"),
 	//}
 
-	sessionStorage := repo.SessionRepo
+	connID := uuid.Nil()
+	conns, err := svc.ConnService.GetUserConnsByProvider(ctx, temp.UserID, model.ConnectionProviderTelegram)
+	if err != nil {
+		log.Printf("failed get user conns: %v", err)
+	}
+	if len(conns) == 0 {
+		log.Printf("no conns found")
+	} else {
+		connID = conns[0].ID
+		log.Printf("conns: %d", len(conns))
+	}
+	sessionStorage := NewSessionStorage(temp.UserID, connID, svc.ConnService)
 
 	// Peer storage, for resolve caching and short updates handling.
 	pdb, err := pebbledb.Open(filepath.Join(sessionDir, "peers.pebble.db"), &pebbledb.Options{})
@@ -189,6 +219,8 @@ func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *re
 	client := telegram.NewClient(cfg.AppID, cfg.AppHash, options)
 	api := client.API()
 
+	sessionStorage.SetUserProvider(client)
+
 	// Setting up resolver cache that will use peer storage.
 	resolver := storage.NewResolverCache(peer.Plain(api), peerDB)
 	// Usage:
@@ -210,6 +242,7 @@ func NewUsrBot(ctx context.Context, cfg *config.Config, bot *bot.TgBot, repo *re
 		updatesRecovery: updatesRecovery,
 		savingNewMsgs:   &atomic.Bool{},
 		tgbot:           bot,
+		temp:            &temp,
 	}
 	usr.savingNewMsgs.Store(false)
 	// Registering handler for new private messages.

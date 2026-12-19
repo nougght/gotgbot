@@ -44,6 +44,8 @@ func RunMigrations(migrationFS fs.FS, pool *pgxpool.Pool) error {
 		panic(err)
 	}
 
+	goose.SetTableName("goose_migrations")
+
 	db := stdlib.OpenDBFromPool(pool)
 	defer func() {
 		_ = db.Close()
@@ -56,7 +58,7 @@ func RunMigrations(migrationFS fs.FS, pool *pgxpool.Pool) error {
 	return nil
 }
 
-func connect(ctx context.Context, config *PostgresConfig) (*pgxpool.Pool, error) {
+func Connect(ctx context.Context, config *PostgresConfig) (*pgxpool.Pool, error) {
 	// TODO: add retrier
 	pool, err := pgxpool.New(ctx, config.ConnString())
 	if err != nil {
@@ -69,7 +71,7 @@ func connect(ctx context.Context, config *PostgresConfig) (*pgxpool.Pool, error)
 }
 
 func ConnectAndMigrate(ctx context.Context, config *PostgresConfig, migrationFS fs.FS) (*pgxpool.Pool, error) {
-	pool, err := connect(ctx, config)
+	pool, err := Connect(ctx, config)
 	if err != nil {
 		return nil, err
 	}
