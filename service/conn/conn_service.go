@@ -69,6 +69,10 @@ func (s *ConnService) GetUserConnByProviderAndAccountID(ctx context.Context, use
 	return conn, nil
 }
 
+func (s *ConnService) GetUserConnByMetadataKV(ctx context.Context, key string, value string) (*model.Connection, error) {
+	return s.connRepo.GetUserConnByMetadataKV(ctx, key, value)
+}
+
 // tg
 
 func (s *ConnService) GetSessionByConnID(ctx context.Context, connID uuid.UUID) (res []byte, err error) {

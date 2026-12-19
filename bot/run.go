@@ -174,7 +174,7 @@ func (b *TgBot) NewMessage(ctx context.Context, userID int64, text string) error
 	_, err := b.bot.SendMessage(ctx, tu.Message(
 		tu.ID(userID),
 		text,
-	))
+	).WithParseMode(telego.ModeHTML))
 	if err != nil {
 		log.Printf("failed to send message: %s", err.Error())
 	}

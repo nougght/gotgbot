@@ -2,12 +2,17 @@ package gm
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"gotgbot/config"
 	"gotgbot/model"
 	"gotgbot/service/conn"
+	"gotgbot/templates"
 	"log"
+	"net/mail"
+	"strings"
+	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -28,6 +33,9 @@ type (
 		oauthConfig *oauth2.Config
 		tempUID     uuid.UUID
 		connService *conn.ConnService
+
+		lastHistoryID uint64
+		seen          map[uint64]struct{}
 	}
 
 	Notifier interface {
@@ -78,6 +86,7 @@ func NewGmService(cfg *config.Config, notifier Notifier, connService *conn.ConnS
 		authMap:  make(map[string]*AuthDataWithUserID),
 		tokenMap: make(map[string]oauth2.TokenSource),
 		tempUID:  tempUID,
+		seen:     make(map[uint64]struct{}),
 	}
 }
 
@@ -123,7 +132,32 @@ func (s *GmService) ExchangeCode(ctx context.Context, code string, state string)
 }
 
 func (s *GmService) MsgHandler(ctx context.Context, msg *model.GmNotificationData) error {
-	err := s.notifier.NewMessage(ctx, 0, fmt.Sprintf("Получено новое сообщение\nEmail: %s\nHistoryID: %d", msg.EmailAddress, msg.HistoryId))
+	token, err := s.resolveTokenByEmail(ctx, msg.EmailAddress)
+	if err != nil {
+		return fmt.Errorf("failed to resolve token by email: %w", err)
+	}
+
+	historyMsgs, err := s.ListHistoryMsgs(ctx, msg.HistoryId, token)
+	if err != nil {
+		return fmt.Errorf("failed to list gm history: %w", err)
+	}
+
+	fullMsgs, err := s.GetFullMessages(ctx, historyMsgs, token)
+	if err != nil {
+		return fmt.Errorf("failed to get full messages: %w", err)
+	}
+
+	payloads := make([]*model.EmailPayload, 0, len(fullMsgs))
+	for _, m := range fullMsgs {
+		payloads = append(payloads, GetPayload(m))
+	}
+
+	notifyText, err := templates.GmMessagesTemplate(msg.EmailAddress, payloads)
+	if err != nil {
+		return err
+	}
+
+	err = s.notifier.NewMessage(ctx, 0, notifyText)
 	if err != nil {
 		return fmt.Errorf("failed to send notify msg: %w", err)
 	}
@@ -191,6 +225,20 @@ func (s *GmService) resolveTokenSource(ctx context.Context, userID uuid.UUID, ac
 	return s.tokenMap[accountID], nil
 }
 
+func (s *GmService) resolveTokenByEmail(ctx context.Context, email string) (oauth2.TokenSource, error) {
+	conn, err := s.connService.GetUserConnByMetadataKV(ctx, "email", email)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get user conn by metadata kv: %w", err)
+	}
+
+	token, err := s.resolveTokenSource(ctx, s.tempUID, conn.ExternalAccountID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve token source: %w", err)
+	}
+
+	return token, nil
+}
+
 func (s *GmService) GetUserInfo(ctx context.Context, accountID string) (*google.Userinfo, error) {
 	token, err := s.resolveTokenSource(ctx, s.tempUID, accountID)
 	if err != nil {
@@ -235,7 +283,11 @@ func (s *GmService) SubMsgs(ctx context.Context, accountID string) error {
 		if err != nil {
 			return fmt.Errorf("failed do gm users watch request: %w", err)
 		}
+
 		log.Printf("gm users watch request: %+v", response)
+		// save current history ID for history list requests
+		s.lastHistoryID = response.HistoryId
+
 		return nil
 	})
 	if err != nil {
@@ -243,4 +295,99 @@ func (s *GmService) SubMsgs(ctx context.Context, accountID string) error {
 	}
 
 	return nil
+}
+
+func (s *GmService) ListHistoryMsgs(ctx context.Context, historyID uint64, token oauth2.TokenSource) ([]*gmail.Message, error) {
+	var msgs []*gmail.Message
+	err := DoWithGMConn(ctx, s.oauthConfig, token, func(ctx context.Context, gm *gmail.Service) error {
+		response, err := gm.Users.History.List("me").
+			StartHistoryId(s.lastHistoryID).Context(ctx).Do()
+		if err != nil {
+			return fmt.Errorf("failed do gm users history request: %w", err)
+		}
+
+		log.Printf("gm users history request: %+v", response)
+		for _, h := range response.History {
+			for _, m := range h.MessagesAdded {
+				msgs = append(msgs, m.Message)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return msgs, nil
+}
+
+func (s *GmService) GetFullMessages(ctx context.Context, msgs []*gmail.Message, token oauth2.TokenSource) ([]*gmail.Message, error) {
+	fullMsgs := make([]*gmail.Message, 0, len(msgs))
+	err := DoWithGMConn(ctx, s.oauthConfig, token, func(ctx context.Context, gm *gmail.Service) error {
+		for _, m := range msgs {
+			resp, err := gm.Users.Messages.Get("me", m.Id).
+				Context(ctx).Do()
+			if err != nil {
+				return fmt.Errorf("failed do gm users msgs request: %w", err)
+			}
+			fullMsgs = append(fullMsgs, resp)
+		}
+
+		log.Printf("gm users msgs request: %+v", fullMsgs)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return fullMsgs, nil
+}
+
+func GetPayload(message *gmail.Message) *model.EmailPayload {
+	payload := &model.EmailPayload{}
+	payload.Date = time.UnixMilli(message.InternalDate)
+	for _, h := range message.Payload.Headers {
+		switch h.Name {
+		case "To":
+			addrs, err := mail.ParseAddressList(h.Value)
+			if err != nil {
+				log.Printf("failed to parse to addresses: %v", err)
+			} else {
+				for _, a := range addrs {
+					payload.To = append(payload.To, a.Address)
+				}
+			}
+		case "From":
+			addrs, err := mail.ParseAddressList(h.Value)
+			if err != nil {
+				log.Printf("failed to parse from addresses: %v", err)
+			} else {
+				for _, a := range addrs {
+					payload.From = append(payload.From, a.Address)
+				}
+			}
+		case "Subject":
+			payload.Subject = h.Value
+		}
+	}
+	for _, p := range message.Payload.Parts {
+		switch p.MimeType {
+		case "text/plain":
+			text, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(p.Body.Data, "="))
+			if err != nil {
+				log.Printf("failed to base64 decode text: %v", err)
+			} else {
+				payload.Text = string(text)
+			}
+		case "text/html":
+			text, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(p.Body.Data, "="))
+			if err != nil {
+				log.Printf("failed to base64 decode html: %v", err)
+			} else {
+				payload.HTML = string(text)
+			}
+		}
+	}
+
+	return payload
 }

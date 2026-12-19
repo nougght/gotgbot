@@ -84,6 +84,25 @@ func (s *ConnectionRepo) GetUserConnByProviderAndAccountID(ctx context.Context, 
 	return res, err
 }
 
+func (s *ConnectionRepo) GetUserConnByMetadataKV(ctx context.Context, key string, value string) (*model.Connection, error) {
+	query := `
+		SELECT * FROM connections c
+		WHERE c.metadata->>$1 = $2`
+
+	rows, err := s.db.Query(ctx, query, key, value)
+	if err != nil {
+		return nil, fmt.Errorf("query failed: %w", err)
+	}
+	defer rows.Close()
+
+	res, err := pgx.CollectOneRow(rows, pgx.RowToAddrOfStructByName[model.Connection])
+	if err != nil {
+		return nil, fmt.Errorf("collect failed: %w", err)
+	}
+
+	return res, err
+}
+
 func (s *ConnectionRepo) GetCredsByConnID(ctx context.Context, connID uuid.UUID) (creds *model.Credentials, err error) {
 	query := `
 		SELECT * FROM connection_credentials

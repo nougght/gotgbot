@@ -37,6 +37,24 @@ var (
 				"\"{{.Content}}\"</blockquote>\n\n" +
 				"{{end}}"),
 	)
+	TemplateGmMessages = htmp.Must(
+		htmp.New("gmMessages").
+			Parse("[GM] Получены новые сообщения @{{.EmailAddress}}\n\n" +
+				"{{range .Messages}}" +
+				"{{.Date}}\n" +
+				"Subject: {{.Subject}}\n" +
+				"From: {{range .From}} {{.}} {{end}}\n" +
+				"To: {{range .To}} {{.}} {{end}}\n" +
+				"Text: \n" +
+				"<blockquote expandable>" +
+				"{{.Text}}" +
+				"</blockquote>\n\n" +
+				"HTML: \n" +
+				"<blockquote expandable>" +
+				"{{.HTML}}" +
+				"</blockquote>\n\n" +
+				"{{end}}"),
+	)
 )
 
 func DeletedMessagesTemplate(msgs map[dialogs.DialogKey][]*model.Message, peers []*storage.Peer) (string, error) {
@@ -66,6 +84,19 @@ func ListMessagesTemplate(username string, msgs []*model.Message) (string, error
 	})
 	if err != nil {
 		return "", fmt.Errorf("failed to execute list messages template: %w", err)
+	}
+
+	return buf.String(), nil
+}
+
+func GmMessagesTemplate(email string, msgs []*model.EmailPayload) (string, error) {
+	buf := bytes.NewBuffer(nil)
+	err := TemplateGmMessages.Execute(buf, struct {
+		EmailAddress string
+		Messages     []*model.EmailPayload
+	}{email, msgs})
+	if err != nil {
+		return "", fmt.Errorf("failed to execute gm messages template: %w", err)
 	}
 
 	return buf.String(), nil
